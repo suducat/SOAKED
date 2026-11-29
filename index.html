@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta
+      name="description"
+      content="SOAKED! 夏日水上乐园中的 4 对 4 水枪竞技游戏。"
+    />
+    <title>SOAKED! 水箱大战</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 3C12 10 5 15 5 21a11 11 0 0022 0C27 15 20 10 16 3Z' fill='%2339d9ff' stroke='%23082549' stroke-width='3'/%3E%3Cpath d='M10 20q0-3 3-5' fill='none' stroke='white' stroke-linecap='round' stroke-width='3'/%3E%3C/svg%3E"
+    />
+  </head>
+  <body>
+    <canvas id="arena" aria-label="3D 水上乐园竞技场"></canvas>
+    <div id="win-flash" aria-hidden="true"></div>
+    <div id="surge-edge" aria-hidden="true"></div>
+    <div id="frost-edge" aria-hidden="true"></div>
+    <div id="shock-edge" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+    <div id="drops" aria-hidden="true"></div>
+    <div id="world" aria-hidden="true"></div>
+    <div id="hud" hidden></div>
+    <div id="touch-controls" hidden aria-label="触屏控制">
+      <button
+        type="button"
+        class="touch-pause"
+        data-touch-action="pause"
+        aria-label="暂停"
+      >
+        Ⅱ
+      </button>
+      <div id="move-stick" class="thumbstick" aria-label="移动摇杆">
+        <span class="stick-knob"></span><span class="stick-label">移动</span>
+      </div>
+      <div id="aim-stick" class="thumbstick" aria-label="瞄准射击摇杆">
+        <span class="stick-knob"></span
+        ><span class="stick-label">瞄准射击</span>
+      </div>
+      <div class="touch-utilities">
+        <button type="button" class="touch-button" data-touch-action="Space">
+          滑铲
+        </button>
+      </div>
+      <div class="touch-actions">
+        <button
+          type="button"
+          id="touch-skill"
+          class="touch-button"
+          data-touch-action="Skill"
+          aria-label="主动技能"
+        >
+          <b id="touch-skill-glyph">✧</b><span id="touch-skill-text">技能</span>
+        </button>
+        <button
+          type="button"
+          id="touch-gadget"
+          class="touch-button"
+          data-touch-action="KeyQ"
+          aria-label="战术道具"
+        >
+          <b>◇</b><span id="touch-gadget-text">道具</span>
+        </button>
+        <button type="button" class="touch-button" data-touch-action="KeyR">
+          换弹<br />补水
+        </button>
+        <button
+          type="button"
+          id="touch-hose"
+          class="touch-button"
+          data-touch-action="KeyE"
+          hidden
+        >
+          水管
+        </button>
+      </div>
+    </div>
+    <div id="overlay"></div>
+    <div id="reticle" aria-hidden="true" hidden>
+      <i></i><i></i><i></i><i></i>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

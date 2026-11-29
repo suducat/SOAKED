@@ -1,0 +1,190 @@
+export const FRAME = {
+  front: 0,
+  side: 1,
+  back: 2,
+  slide: 3,
+  contact: 4,
+  compression: 5,
+  passing: 6,
+  opposite: 7,
+  burst: 8,
+  surrender: 9,
+  celebrate: 10,
+  skill: 11,
+  frontContact: 12,
+  frontOpposite: 13,
+  backContact: 14,
+  backOpposite: 15,
+  darkBack: 16,
+  darkIdle: 17,
+} as const;
+
+export type Locomotion =
+  "idle" | "start" | "run" | "stop" | "burst_run" | "slide" | "surrender";
+export type Action =
+  | "none"
+  | "shoot"
+  | "reload"
+  | "refill"
+  | "skill"
+  | "celebrate"
+  | "passive"
+  | "hit"
+  | "victory";
+export type Facing = "front" | "right" | "back" | "left";
+
+export function facing(x: number, y: number, previous: Facing): Facing {
+  const side = previous === "left" || previous === "right";
+  if (Math.abs(x) > Math.abs(y) * (side ? 0.88 : 1.19))
+    return x < 0 ? "left" : "right";
+  return y > 0 ? "back" : "front";
+}
+
+type LocomotionInput = {
+  dt: number;
+  x: number;
+  z: number;
+  sliding: boolean;
+  out: boolean;
+  burst: boolean;
+  steps: number;
+  stride: number;
+  frames: number;
+  speedLimit: number;
+  enabled: boolean;
+};
+
+export class MotionClock {
+  base: Locomotion = "idle";
+  age = 0;
+  phase = 0;
+  speed = 0;
+  dx = 0;
+  dz = 0;
+  private moving = false;
+  private lastX = 0;
+  private lastZ = 0;
+  private initialized = false;
+  private noTravel = 0;
+
+  update(input: LocomotionInput) {
+    const { dt, x, z, burst, out, sliding, enabled } = input;
+    if (!this.initialized) {
+      this.lastX = x;
+      this.lastZ = z;
+      this.initialized = true;
+    }
+    if (dt <= 0) return;
+
+    const dx = x - this.lastX,
+      dz = z - this.lastZ;
+    const distance = Math.hypot(dx, dz);
+    this.lastX = x;
+    this.lastZ = z;
+    // Ignore the displacement in a teleport/respawn. Sample only rendered travel,
+    // so pressing into a wall never advances the running animation.
+    const travel =
+      enabled && distance <= Math.max(0.55, dt * input.speedLimit)
+        ? distance
+        : 0;
+    if (travel > dt * 0.23) {
+      const blend = this.moving ? -Math.expm1(-dt * 35) : 1;
+      this.dx += (dx / travel - this.dx) * blend;
+      this.dz += (dz / travel - this.dz) * blend;
+    }
+    const measured = travel / dt;
+    this.speed += (measured - this.speed) * -Math.expm1(-dt * 21);
+    this.noTravel = measured < 0.23 ? this.noTravel + dt : 0;
+    this.moving =
+      this.noTravel < 0.069 && this.speed > (this.moving ? 0.53 : 1.1);
+
+    let next: Locomotion;
+    if (out) next = "surrender";
+    else if (sliding) next = "slide";
+    else if (this.moving) {
+      next =
+        this.base === "idle" ||
+        this.base === "stop" ||
+        (this.base === "start" && this.age < 0.116)
+          ? "start"
+          : burst
+            ? "burst_run"
+            : "run";
+      // The phase is read once per rendered pose. Discard surplus travel
+      // after a hitch so no contact or passing cel is skipped on screen.
+      const advance = (travel / input.stride) * input.steps;
+      this.phase = (this.phase + Math.min(advance, 0.999 / input.frames)) % 1;
+    } else {
+      next =
+        this.base === "run" ||
+        this.base === "burst_run" ||
+        this.base === "start" ||
+        this.base === "slide" ||
+        (this.base === "stop" && this.age < 0.132)
+          ? "stop"
+          : "idle";
+    }
+    if (next !== this.base) {
+      this.age = 0;
+      this.base = next;
+    } else this.age += dt;
+  }
+}
+
+export function blendStride(phase: number, frames: number) {
+  const mix = Math.max(0, (((phase * frames) % 1) - 0.68) / 0.32);
+  return mix * mix * (3 - 2 * mix);
+}
+
+export function actionOf(opts: {
+  out: boolean;
+  win: boolean;
+  skill: boolean;
+  reload: boolean;
+  refill: boolean;
+  shooting: boolean;
+  hit: boolean;
+  celebrate: boolean;
+  passive: boolean;
+}): Action {
+  if (opts.out) return "none";
+  if (opts.win) return "victory";
+  if (opts.skill) return "skill";
+  if (opts.refill) return "refill";
+  if (opts.reload) return "reload";
+  if (opts.shooting) return "shoot";
+  if (opts.hit) return "hit";
+  if (opts.celebrate) return "celebrate";
+  if (opts.passive) return "passive";
+  return "none";
+}
+
+export type Pixel = readonly [number, number];
+export function framePoint(
+  point: Pixel,
+  pivot: Pixel,
+  mirror: boolean,
+  out: { x: number; y: number },
+) {
+  out.x = ((point[0] - pivot[0]) * (mirror ? -1 : 1)) / 256;
+  out.y = (pivot[1] - point[1]) / 256;
+  return out;
+}
+
+export function celPoint(
+  point: readonly number[],
+  mirror: boolean,
+  out: { x: number; y: number },
+) {
+  framePoint(point as Pixel, [128, 128], mirror, out);
+}
+
+export function frameAt(
+  clip: readonly { frame: number; until: number }[],
+  position: number,
+) {
+  return (
+    clip.find((item) => position < item.until)?.frame ??
+    clip[clip.length - 1].frame
+  );
+}
