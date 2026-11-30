@@ -1,0 +1,135 @@
+{
+  "columns": 4,
+  "rows": 13,
+  "clips": {
+    "idle": {
+      "right": {
+        "frames": [
+          0,
+          1
+        ]
+      }
+    },
+    "aim": {
+      "right": {
+        "frames": [
+          2,
+          3
+        ]
+      }
+    },
+    "jog": {
+      "right": {
+        "frames": [
+          16,
+          17,
+          18,
+          19
+        ]
+      }
+    },
+    "run": {
+      "right:right": {
+        "frames": [
+          20,
+          21,
+          22,
+          23
+        ]
+      },
+      "front:front": {
+        "frames": [
+          24,
+          25,
+          26,
+          27
+        ]
+      },
+      "back:back": {
+        "frames": [
+          28,
+          29,
+          30,
+          31
+        ]
+      },
+      "right:left": {
+        "frames": [
+          32,
+          33,
+          34,
+          35
+        ]
+      },
+      "right:back": {
+        "frames": [
+          36,
+          37,
+          38,
+          39
+        ]
+      }
+    },
+    "slide": {
+      "right:right": {
+        "frames": [
+          8,
+          9
+        ]
+      }
+    },
+    "stop": {
+      "right": {
+        "frames": [
+          4,
+          8,
+          0
+        ]
+      }
+    },
+    "refill": {
+      "right": {
+        "frames": [
+          10,
+          11
+        ]
+      }
+    },
+    "skill": {
+      "right": {
+        "frames": [
+          12,
+          13,
+          14,
+          15
+        ]
+      }
+    },
+    "refillMoving": {
+      "right": {
+        "frames": [
+          40,
+          41,
+          42,
+          43
+        ]
+      },
+      "front": {
+        "frames": [
+          44,
+          45,
+          46,
+          47
+        ]
+      },
+      "back": {
+        "frames": [
+          48,
+          49,
+          50,
+          51
+        ]
+      }
+    }
+  }
+}

@@ -26,22 +26,7 @@ import { Thumbstick } from "./touch.ts";
 import type { View } from "./view.ts";
 import { Sound } from "./audio.ts";
 import { poolRadii } from "./pool.ts";
-import crewStage from "../assets/park/loadout-park.webp?url";
-import lobbyArt from "../assets/park/splash-lobby.webp?url";
-import shadowWake from "../assets/effects/shadow-wake.webp?url";
-import steamRing from "../assets/effects/steam-ring.webp?url";
-
-const showcase = import.meta.glob<string>("../assets/effects/show-*.webp", {
-  query: "?url",
-  eager: true,
-  import: "default",
-});
-const skillImage = (id: CrewId) =>
-  id === "shadow"
-    ? shadowWake
-    : id === "steam"
-      ? steamRing
-      : showcase[`../assets/effects/show-${id}.webp`];
+import { lobbyScene, loadoutScene, switchLoadoutMember } from "./front-scenes.ts";
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
@@ -137,20 +122,9 @@ let momentumCue = 0,
   mx = innerWidth * 0.62,
   my = innerHeight * 0.5;
 let match: Match | null = null;
-let selected: CrewId = "steam";
+let selected: CrewId = import.meta.env.MODE === "crew-preview" ? "rush" : "steam";
 let selectedWeapon: Weapon = "manual";
 let selectionTraining = false;
-const entranceCache = new Map<CrewId, Promise<void>>();
-function warmEntrance(id: CrewId) {
-  let ready = entranceCache.get(id);
-  if (!ready) {
-    const image = new Image();
-    image.src = crewPortrait(id, "entrance");
-    ready = image.decode();
-    entranceCache.set(id, ready);
-  }
-  return ready;
-}
 let mode:
   | "crew"
   | "menu"
@@ -264,6 +238,7 @@ async function start(training: boolean) {
   sound.init();
   loadError = "";
   go("loading");
+  const nextMatch = new Match(training, Math.random, true, selected, selectedWeapon);
   try {
     // Let the loading message paint before constructing the arena.
     const [{ View }] = await Promise.all([
@@ -277,6 +252,8 @@ async function start(training: boolean) {
       view = new View(canvas, get("world"));
       syncSettings();
     }
+    await view.warmMatch(nextMatch);
+    if (mode !== "loading") return;
   } catch (error) {
     if (mode !== "loading") return;
     console.error(error);
@@ -284,7 +261,7 @@ async function start(training: boolean) {
     paintOverlay();
     return;
   }
-  match = new Match(training, Math.random, true, selected, selectedWeapon);
+  match = nextMatch;
   if (!training) match.countdown = R.matchCountdown;
   if (training) match.player.coins = 999;
   view.attach(match);
@@ -312,7 +289,11 @@ function selectMember(training: boolean) {
   // Fetch the engine while the player is choosing, without opening WebGL.
   void loadViewModule().catch(() => {});
   match = null;
-  go("crew");
+  if (!document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    go("crew");
+    return;
+  }
+  document.startViewTransition(() => go("crew"));
 }
 function announce(text: string, seconds = 1.7) {
   notice = text;
@@ -334,50 +315,11 @@ function paintOverlay() {
     return;
   }
   if (mode === "menu") {
-    overlay.innerHTML = `<div class="lobby-art" style="--lobby-art:url('${lobbyArt}')" aria-hidden="true"></div><div class="lobby">
-      <main class="launch">
-        <h1>SOAKED<span>!</span></h1>
-        <div class="lobby-subtitle">水花小队 · 水箱大战</div>
-        <nav class="menu-actions" aria-label="游戏菜单">${btn('<i aria-hidden="true">▶</i> 开始比赛', "start", "primary")}${btn('<i aria-hidden="true">✦</i> 训练场', "training", "secondary")}
-          <div class="menu-minor">${btn('<i aria-hidden="true">▤</i> 装备图鉴', "guide", "plain")}${btn('<i aria-hidden="true">⚙</i> 设置', "settings", "plain")}</div>
-        </nav>
-      </main>
-      <footer class="lobby-footer"><span>4 对 4</span><span class="desktop-hint">WASD 移动 · 鼠标瞄准</span><span class="touch-hint">左摇杆移动 · 右摇杆瞄准射击</span></footer>
-    </div>`;
+    overlay.innerHTML = lobbyScene();
     return;
   }
   if (mode === "crew") {
-    const c = CREW[selected];
-    overlay.innerHTML = `<section class="crew-screen loadout" aria-labelledby="crew-title" style="--member:#${c.color.toString(16)}">
-      <div class="crew-stage-art" style="--showcase:url('${crewStage}')" aria-hidden="true"></div>
-      <header><div class="loadout-title"><span>SOAKED<i>!</i></span><h1 id="crew-title">成员与装备</h1></div>${btn("← 返回", "crew-back", "plain")}</header>
-      <div class="loadout-middle">
-        <div class="crew-roster" aria-label="选择成员">${CREW_IDS.map((id) => `<button type="button" class="crew-option" data-action="crew-member" data-id="${id}" aria-pressed="${selected === id}" style="--member:#${CREW[id].color.toString(16)}"><img src="${crewPortrait(id, "head")}" alt=""><span>${CREW[id].name}<small>${CREW[id].code}</small></span></button>`).join("")}</div>
-        <div class="loadout-focus">
-          <figure class="crew-stage" data-member="${selected}" aria-hidden="true">
-            <img class="crew-stage-splash" src="${skillImage(selected)}" alt="">
-            <img class="crew-stage-idle" src="${crewPortrait(selected)}" alt="">
-            <div class="crew-entrance" style="--entrance:url('${crewPortrait(selected, "entrance")}')"></div>
-          </figure>
-        </div>
-        <section class="crew-info"><h2>${c.name} <small>${c.code}</small></h2><span class="loadout-role">${c.role}</span>
-          <p><i aria-hidden="true">${c.icon}</i><span><b>${c.active} <kbd>右键</kbd></b>${c.detail}</span></p>
-          <p><i aria-hidden="true">◇</i><span><b>${c.passive}</b>${c.trait}</span></p>
-        </section>
-      </div>
-      <footer><fieldset><legend>初始武器</legend>${Object.entries(WEAPONS)
-        .map(
-          ([id, w]) =>
-            `<button type="button" class="crew-option" data-action="crew-weapon" data-id="${id}" aria-pressed="${selectedWeapon === id}"><img src="${equipmentImage(id as Weapon)}" alt=""><span>${w.name}</span></button>`,
-        )
-        .join("")}</fieldset>
-        ${btn(selectionTraining ? "进入训练场" : "开始比赛 ➜", "crew-confirm", "primary")}
-      </footer></section>`;
-    const entrance = overlay.querySelector(".crew-entrance");
-    void warmEntrance(selected).then(
-      () => entrance?.classList.add("loaded"),
-      () => {},
-    );
+    overlay.innerHTML = loadoutScene(selected, selectedWeapon, selectionTraining);
     return;
   }
   if (mode === "shop") {
@@ -920,7 +862,8 @@ overlay.addEventListener("click", (e) => {
   );
   if (!b) return;
   sound.init();
-  if (b.dataset.action !== "offer") sound.menu("select");
+  if (b.dataset.action !== "offer")
+    sound.menu(b.dataset.action === "crew-weapon" ? "move" : "select");
   switch (b.dataset.action) {
     case "refresh":
       if (mode === "shop" && match?.shop.refresh(match.player)) {
@@ -956,10 +899,11 @@ overlay.addEventListener("click", (e) => {
     case "crew-member":
       if (selected !== b.dataset.id) {
         selected = b.dataset.id as CrewId;
-        paintOverlay();
+        switchLoadoutMember(overlay, selected);
       }
       break;
     case "crew-weapon":
+      if (selectedWeapon === b.dataset.id) break;
       selectedWeapon = b.dataset.id as Weapon;
       for (const option of overlay.querySelectorAll(
         '[data-action="crew-weapon"]',
@@ -1395,6 +1339,7 @@ const tick = (now: number) => {
       preview,
       mode === "result",
       aimPoint,
+      mode === "play" && (fire || touchFiring),
     );
     lastPaint = now;
   }

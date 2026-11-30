@@ -77,7 +77,7 @@ test("独立弹夹、浅水蓄水与保留旧弹夹", () => {
 });
 
 test("水弹在射程末端只落水一次，命中时在接触点炸开", () => {
-  const m = new Match(true);
+  const m = new Match(true, () => 0.5);
   const [player, rival] = m.actors;
   Object.assign(player, { x: -9, z: -20 });
   const aim = { x: 30, z: -20 };
@@ -785,10 +785,7 @@ test("所有飞行水弹统一提速，射程和基础湿透值沿用原配置",
     aim: { x: HOSES[1].x - 3, z: HOSES[1].z },
   });
   assert.ok(training.shots[0]?.kind === "hose");
-  assert.equal(
-    Math.hypot(training.shots[0].vx, training.shots[0].vz),
-    40 * R.waterShotSpeed,
-  );
+  assert.ok(Math.abs(Math.hypot(training.shots[0].vx, training.shots[0].vz) - 40 * R.waterShotSpeed) < 1e-8);
 });
 
 test("脉冲枪每次结算随蓄力增长并随距离衰减，超出射程时停止", () => {

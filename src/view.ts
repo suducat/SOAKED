@@ -1,4 +1,5 @@
 import { avatar, poseAvatar, type Avatar } from "./character.ts";
+import { warmComic } from "./comic-actor.ts";
 import { ComicEffects } from "./comic-effects.ts";
 import * as T from "three";
 import { Effects } from "./effects.ts";
@@ -312,7 +313,7 @@ export class View {
         ? 3200000
         : this.quality === "low"
           ? 820000
-          : 1730000;
+          : 2300000;
     const area = Math.max(
       1,
       this.canvas.clientWidth * this.canvas.clientHeight,
@@ -320,7 +321,7 @@ export class View {
     const ratio =
       Math.min(
         devicePixelRatio,
-        this.quality === "high" ? 2 : 1.4,
+        this.quality === "high" ? 2 : 1.65,
         Math.sqrt(maxPixels / area),
       ) * this.resolution;
     const quantized = Math.round(ratio * 16) / 16;
@@ -370,7 +371,7 @@ export class View {
             : 0;
     const next = clamp(
       this.resolution + change,
-      this.software ? 0.39 : this.quality === "high" ? 0.74 : 0.59,
+      this.software ? 0.39 : this.quality === "high" ? 0.8 : this.quality === "low" ? 0.59 : 0.66,
       this.scaleLimit,
     );
     if (Math.abs(next - this.resolution) >= 0.006) {
@@ -396,6 +397,12 @@ export class View {
     return avatar(this.scene, actor, () => {
       this.needsRender = true;
     });
+  }
+  async warmMatch(match: Match) {
+    const crews = new Set(match.actors.map((actor) => actor.crew ?? "rush"));
+    await Promise.all(Array.from(crews, (id) => new Promise<void>((resolve) => {
+      warmComic(id, resolve, resolve);
+    })));
   }
   attach(match: Match) {
     this.clearAvatars();
@@ -769,6 +776,7 @@ export class View {
     preview: Point | null = null,
     celebrate = false,
     cursor?: Point,
+    trigger = false,
   ) {
     this.needsRender = false;
     if (!paused) this.clock += dt;
@@ -833,6 +841,7 @@ export class View {
         match && match.countdown > 0
           ? R.matchCountdown - match.countdown
           : undefined,
+        i === 0 ? trigger : undefined,
       );
       if (visible && !paused && !a.out && this.effects > 0) {
         if (

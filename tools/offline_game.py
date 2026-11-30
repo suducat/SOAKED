@@ -19,7 +19,7 @@ def source(path):
 
 def inline_script(match):
     code = source(match[1])
-    mime = {".webp": "image/webp"}
+    mime = {".webp": "image/webp", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
     for media in (args.dist / "assets").rglob("*"):
         if media.suffix not in mime:
             continue

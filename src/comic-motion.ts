@@ -96,7 +96,7 @@ export class MotionClock {
     this.speed += (measured - this.speed) * -Math.expm1(-dt * 21);
     this.noTravel = measured < 0.23 ? this.noTravel + dt : 0;
     this.moving =
-      this.noTravel < 0.069 && this.speed > (this.moving ? 0.53 : 1.1);
+      this.noTravel < 0.11 && this.speed > (this.moving ? 0.53 : 1.1);
 
     let next: Locomotion;
     if (out) next = "surrender";
@@ -110,8 +110,8 @@ export class MotionClock {
           : burst
             ? "burst_run"
             : "run";
-      // The phase is read once per rendered pose. Discard surplus travel
-      // after a hitch so no contact or passing cel is skipped on screen.
+      // Use the displayed clip's frame count. Fixed 12-frame stepping made
+      // short cycles disproportionately slow at high speed or low repaint rates.
       const advance = (travel / input.stride) * input.steps;
       this.phase = (this.phase + Math.min(advance, 0.999 / input.frames)) % 1;
     } else {
@@ -129,11 +129,6 @@ export class MotionClock {
       this.base = next;
     } else this.age += dt;
   }
-}
-
-export function blendStride(phase: number, frames: number) {
-  const mix = Math.max(0, (((phase * frames) % 1) - 0.68) / 0.32);
-  return mix * mix * (3 - 2 * mix);
 }
 
 export function actionOf(opts: {

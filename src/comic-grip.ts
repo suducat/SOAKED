@@ -51,7 +51,6 @@ export function mountComicKit(card: T.Group) {
   const dir = new T.Vector3();
   const localCenter = new T.Vector3();
   const muzzle = new T.Vector3();
-  const brace = new T.Vector3();
   const pack = new T.Vector3();
   const lengthwise = new T.Vector3();
   const crosswise = new T.Vector3();
@@ -78,7 +77,6 @@ export function mountComicKit(card: T.Group) {
     coat,
     nozzle: (out: T.Vector3) =>
       gun.visible ? card.localToWorld(out.copy(muzzle)) : undefined,
-    brace: (out: T.Vector3) => out.copy(brace),
     packPoint: () => pack,
     pose(
       frame: GripFrame,
@@ -91,12 +89,11 @@ export function mountComicKit(card: T.Group) {
       show: boolean,
       packPin: readonly number[],
       lowering: number,
-      paired: boolean,
       targetWorld?: T.Vector3,
       camera?: T.Camera,
     ) {
       const spec = sockets[key];
-      const back = rear ? (paired ? 0.014 : -0.024) : 0.049;
+      const back = rear ? -0.024 : 0.049;
       front.set(0, 0, 1).applyQuaternion(sprite.quaternion);
       anchor(packPin, flip, sprite.scale, pack);
       pack
@@ -113,24 +110,16 @@ export function mountComicKit(card: T.Group) {
       const nominal = T.MathUtils.clamp(angle, -0.48, 0.45);
       dir.subVectors(assist, hold);
       const gripX = spec.support[0] - spec.main[0];
-      const aspect = sockets.aspect * (paired && key !== "bucket" ? 0.73 : 1);
+      const aspect = sockets.aspect;
       const gripY = (spec.main[1] - spec.support[1]) * aspect;
       const fit = Math.atan2(dir.y, sign * dir.x) - Math.atan2(gripY, gripX);
-      // The newly painted hands already describe the projection in every
-      // direction. In the rear view a small grip span foreshortens the toy.
-      let a = paired
-        ? fit
-        : (frame.carry
-            ? nominal - 0.32
-            : nominal + T.MathUtils.clamp(fit - nominal, -0.63, 0.63)) +
-          recoil * (key === "bucket" ? -0.64 : 0.047) -
-          lowering * 0.42;
+      let a =
+        (frame.carry ? nominal - 0.32 : nominal + T.MathUtils.clamp(fit - nominal, -0.63, 0.63)) +
+        recoil * (key === "bucket" ? -0.64 : 0.047) - lowering * 0.42;
       const naturalWidth = dir.length() / Math.hypot(gripX, gripY);
-      const width = paired
-        ? naturalWidth
-        : frame.carry
-          ? spec.min * 0.88
-          : T.MathUtils.clamp(naturalWidth, spec.min, spec.max);
+      const width = frame.carry
+        ? spec.min * 0.88
+        : T.MathUtils.clamp(naturalWidth, spec.min, spec.max);
       const height = width * aspect;
       if (targetWorld && camera && lowering < 0.22) {
         // Intersect the cursor ray with the actual toy plane. Orient the
@@ -186,12 +175,6 @@ export function mountComicKit(card: T.Group) {
         .applyQuaternion(sprite.quaternion)
         .add(sprite.position)
         .addScaledVector(front, back);
-      brace
-        .copy(hold)
-        .addScaledVector(lengthwise, gripX * width)
-        .addScaledVector(crosswise, gripY * width)
-        .applyQuaternion(sprite.quaternion)
-        .add(sprite.position);
     },
   };
 }
