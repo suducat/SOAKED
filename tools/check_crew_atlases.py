@@ -14,7 +14,7 @@ ART = ROOT / "assets/characters/review"
 CEL = 256
 DIRECTIONS = ("right", "left", "front", "back")
 ARMS = ("manual", "electric", "charge", "bucket", "hose")
-DIRECTIONAL = ("idle", "aim", "jog", "start", "refill", "refillMoving", "reloadMoving", "pourMoving", "pourSlide", "skill", "stop")
+DIRECTIONAL = ("idle", "aim", "jog", "verticalRun", "start", "refill", "refillMoving", "reloadMoving", "pourMoving", "pourSlide", "skill", "stop")
 PAIR = ("run", "slide", "slideAim", "slideAimExit", "pourSlideAim", "turn")
 THRESHOLDS = {"idle": 6, "aim": 4, "jog": 12, "run": 12, "slide": 6,
               "turn": 4, "stop": 4, "refill": 6, "refillMoving": 6, "reloadMoving": 6, "skill": 6}

@@ -194,3 +194,29 @@ test("超载期间被击败取消回溯并保留冷却，进入商店也不跨�
   shop.match.openShop();
   assert.equal(shop.clock.node, undefined);
 });
+
+test("一次喷射超频覆盖 1.5 秒内的多次喷射，并恢复原始间隔", () => {
+  const { match, a, clock, tick } = setup("manual");
+  const input = { fire: true, aim: { x: RULES.halfX, z: 21 } };
+  clock.energy = 1;
+  tick(input);
+  const end = clock.until;
+  assert.ok(Math.abs(end - match.time - c.shotDuration) < 1e-8);
+  const base = WEAPONS.manual.interval;
+  let quick = 0, normal = 0;
+  for (let i = 0; i < 110; i++) {
+    const shots = a.stats.shots;
+    tick(input);
+    if (a.stats.shots === shots) continue;
+    if (match.time < end - 1e-7) {
+      assert.equal(a.shot, base * c.shotFactor);
+      quick++;
+    } else {
+      assert.equal(a.shot, base);
+      normal++;
+    }
+  }
+  assert.ok(quick > 1 && normal > 0);
+  assert.equal(clock.action, undefined);
+  assert.equal(a.stats.used, a.stats.shots * WEAPONS.manual.costWater);
+});

@@ -500,7 +500,7 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
         steps: profile.steps * 1.08,
         stride: RULES.baseSpeed,
         speedLimit: RULES.speedLimit * (id === "overclock" ? 1.6 : 1.2),
-        minStridePeriod: .43,
+        minStridePeriod: id === "overclock" ? .56 : .43,
       });
       age += dt;
       celebrate = Math.max(0, celebrate - dt);
@@ -552,7 +552,8 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
       const sx = cx * right.x + cz * right.z;
       const sy = cx * up.x + cz * up.z;
       const moveX = clock.dx * right.x + clock.dz * right.z;
-      const moveY = clock.dx * up.x + clock.dz * up.z;
+      const projectedY = clock.dx * up.x + clock.dz * up.z;
+      const moveY = id === "overclock" ? projectedY / Math.max(.1, Math.hypot(up.x, up.z)) : projectedY;
       if (inMatch && dt > 0) {
         direction = facing(sx, sy, direction);
         const nextTravel = moving ? facing(moveX, moveY, travelDirection) : travelDirection;
@@ -602,7 +603,6 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
         pouring ? "pour" : dark && !slideExit && action !== "refill" && action !== "reload" ? "dark" : action);
       const aim = preview?.aim ?? (turning ? turn.to : direction);
       const base = preview?.state ?? (turning && !returning ? "turn" : clock.base);
-      const rear = base !== "turn" && aim === "back";
       const armed = preview ? preview.action === "shoot" : aiming;
       const identity = base === "surrender" || poseAction === "entrance" ||
         poseAction === "return" || poseAction === "dark" || poseAction === "skill" || poseAction === "victory";
@@ -627,7 +627,9 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
         kit.gun.visible = palms.visible = false;
         return;
       }
-      const gaitPeriod = Math.max(.43, RULES.baseSpeed / (Math.max(clock.speed, RULES.baseSpeed * 0.85) * profile.steps * 1.08));
+      const rear = base !== "turn" && (candidate.name.startsWith("verticalRun.") ? travel : aim) === "back";
+      const gaitPeriod = Math.max(id === "overclock" ? .56 : .43,
+        RULES.baseSpeed / (Math.max(clock.speed, RULES.baseSpeed * .85) * profile.steps * 1.08));
       const timeline = clipPlayback(candidate.clock, {
         gait: clock.phase, gaitPeriod, baseAge: clock.age,
         elapsed: candidate.clock === "idle" || candidate.clock === "darkIdle" ? age : elapsed, cast,

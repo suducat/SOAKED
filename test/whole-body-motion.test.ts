@@ -180,3 +180,18 @@ test("滑铲六个有效姿势在 30、60、144 Hz 都能按序播放，结束�
   assert.equal(selectBodyClip(clips, "slide", "right", "left", true, "pour")?.name, "pourSlideAim.right:left");
   assert.equal(selectBodyClip(clips, "surrender", "right", "left", true, "shoot"), undefined);
 });
+
+test("上下跑射由实际移动方向选择片段，鼠标换边时步态和朝向不会互跳", async () => {
+  const { selectBodyClip } = await import("../src/whole-body-motion.ts");
+  const clips: WholeBodyClips = { ...sample, verticalRun: {
+    front: { frames: [10, 11, 12, 13] }, back: { frames: [20, 21, 22, 23] },
+  } };
+  for (const move of ["front", "back"] as const) {
+    for (const aim of ["left", "right", "front", "back"] as const) {
+      const clip = selectBodyClip(clips, "run", move, aim, true, "shoot")!;
+      assert.equal(clip.name, "verticalRun." + move);
+      assert.equal(clip.clock, "gait");
+      assert.equal(clip.mirror, false);
+    }
+  }
+});

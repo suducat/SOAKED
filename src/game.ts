@@ -1029,7 +1029,7 @@ export class Match {
     const periods: Record<TimeAction, number> = {
       return: a.out * config.returnFactor + dt,
       refill: Infinity,
-      shoot: (a.hose >= 0 ? R.hoseInterval : WEAPONS[a.weapon].interval) * config.shotFactor,
+      shoot: config.shotDuration,
       charge: R.chargeMax / config.chargeMultiplier + dt,
       slide: R.slideTime * config.slideFactor,
       run: config.runDuration,
@@ -1170,7 +1170,6 @@ export class Match {
     const startSlide = i.slide && a.slideCd === 0 && a.hose < 0;
     const c = a.clockwork, timing = CREW.overclock;
     const hasBeam = a.weapon === "charge" && this.beams.some((beam) => beam.owner === a.id);
-    let accelerated: TimeAction | undefined;
     let refillCandidate = false;
     if (c) {
       if (moving < .65 || a.slide || startSlide || a.fill || a.hose >= 0 || a.skill.frost) c.run = 0;
@@ -1193,7 +1192,7 @@ export class Match {
         else if (!replacing && usable && a.weapon === "charge" && i.fire && !finishingCharge && !a.shot && a.charge < R.chargeMax) weaponAction = "charge";
         else if (!replacing && usable && a.weapon !== "charge" && !a.shot && (i.press || (i.fire && (a.id === 0 || a.weapon === "electric")))) weaponAction = "shoot";
       }
-      if (weaponAction || !refillCandidate) accelerated = this.chooseTimeAction(a, weaponAction, startSlide, dt);
+      if (weaponAction || !refillCandidate) this.chooseTimeAction(a, weaponAction, startSlide, dt);
     }
     if (startSlide) {
       a.slide = R.slideTime;
@@ -1380,7 +1379,7 @@ export class Match {
     if (a.hose >= 0) {
       if (i.fire && a.shot === 0) {
         this.launch(a, "hose", R.hoseWet, 0, 40, R.hoseReach);
-        a.shot = R.hoseInterval / rateBoost * (accelerated === "shoot" ? timing.shotFactor : 1);
+        a.shot = R.hoseInterval / rateBoost * (c?.action === "shoot" ? timing.shotFactor : 1);
       }
       return;
     }
@@ -1423,14 +1422,14 @@ export class Match {
           1 +
           R.chargeBonus *
             clamp((previous - R.chargeMin) / (R.chargeMax - R.chargeMin), 0, 1);
-        if (previous >= R.chargeMin) this.fire(a, power, accelerated === "shoot");
+        if (previous >= R.chargeMin) this.fire(a, power);
         a.charge = 0;
       }
     } else if (
       a.shot === 0 &&
       (i.press || (i.fire && (a.id === 0 || a.weapon === "electric")))
     )
-      this.fire(a, 1, accelerated === "shoot");
+      this.fire(a, 1);
   }
   private move(a: Actor, dt: number) {
     let x = clamp(a.x + a.vx * dt, -R.halfX + 0.62, R.halfX - 0.62),
@@ -1500,7 +1499,7 @@ export class Match {
     this.emit("swap", a, a.id);
     return true;
   }
-  private fire(a: Actor, power: number, accelerated = false) {
+  private fire(a: Actor, power: number) {
     const w = WEAPONS[a.weapon];
     const available = a.clips[a.clip] + a.pack;
     if (!this.surge && a.weapon === "charge" && available >= w.costWater)
@@ -1521,7 +1520,7 @@ export class Match {
     a.shot =
       w.interval /
       (a.burstUntil > this.time && !a.skill.frost ? R.momentumFire : 1) *
-      (accelerated ? CREW.overclock.shotFactor : 1);
+      (a.clockwork?.action === "shoot" ? CREW.overclock.shotFactor : 1);
     if (a.weapon === "bucket") {
       const points = [
         ...this.actors

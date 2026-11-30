@@ -11,6 +11,7 @@ export type WholeBodyClips = {
   aim: Directions;
   jog: Directions;
   run: Pairs;
+  verticalRun?: Directions;
   slide: Pairs;
   slideAim?: Pairs;
   slideExit?: Directions;
@@ -157,6 +158,10 @@ export function selectBodyClip(
     if (selected) return selected;
   }
   if (moving) {
+    if (shooting && (travel === "front" || travel === "back")) {
+      const vertical = direction(clips.verticalRun, travel, "verticalRun", "gait", false);
+      if (vertical) return vertical;
+    }
     const aimed = shooting && pair(clips.run, travel, aim, "gait", "run");
     if (aimed) return aimed;
     const local = !shooting && direction(clips.jog, travel, "jog", "gait", false);
