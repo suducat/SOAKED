@@ -152,24 +152,54 @@ test("复活保护精确持续两秒，期间免疫水弹和眩晕", () => {
   assert.ok(a.stats.hits > 0);
 });
 
-test("小鲨入水使用共享爆发，站在水里不会无限触发，水外无法甩尾", () => {
+test("小鲨在水中持续免受环境湿透，巨浪仍仅限水域", () => {
   const { m, a, b } = setup("finn");
   Object.assign(a, { x: -16, z: 0 });
   tick(m, { skill: true });
   assert.equal(a.skill.ready, 0);
-  Object.assign(a, { x: 0, z: 0 });
+  Object.assign(a, { x: 0, z: -6 });
   tick(m);
-  assert.ok(a.burstUntil > m.time && a.skill.immuneWater);
-  run(m, 1);
+  assert.equal(a.burstUntil, 0);
+  assert.equal(a.momentum, 0);
+  assert.ok(a.skill.inWater && m.events.some((e) => e.kind === "finn-water"));
+  run(m, 5);
   assert.equal(a.wet, 0);
-  const end = a.burstUntil;
-  Object.assign(b, { x: 1, z: 0, wet: 0 });
+  Object.assign(b, { x: 1, z: -6, wet: 0 });
   tick(m, { skill: true, aim: b });
   assert.ok(b.wet > 60 && b.vx > 8);
-  assert.equal(a.burstUntil, end);
-  run(m, 4.4);
-  assert.equal(a.burstUntil, 0);
-  assert.ok(a.wet > 0);
+  assert.ok(a.burstUntil > m.time); // The successful active skill still rewards normal combat momentum.
+});
+
+test("小鲨水域速度提升 35%，离水、暴风雪和眩晕立即取消", () => {
+  const measure = (crew: "finn" | "pulse", z: number) => {
+    const { m, a } = setup(crew);
+    Object.assign(a, { x: 1, z });
+    tick(m, { x: 1 });
+    return { speed: a.vx, swimming: a.skill.inWater };
+  };
+  const ordinary = measure("pulse", -5.7).speed;
+  assert.ok(Math.abs(measure("finn", -5.7).speed - 1.35 * ordinary) < 1e-9);
+  assert.equal(measure("finn", -19).speed, measure("pulse", -19).speed);
+  assert.equal(measure("finn", -19).swimming, false);
+  const { m, a, b } = setup("finn");
+  Object.assign(a, { x: 1, z: -5.7 });
+  tick(m);
+  assert.ok(a.skill.inWater);
+  m.zones.push({
+    id: 1, kind: "storm", owner: b.id, x: a.x, z: a.z,
+    dx: 0, dz: 0, until: m.time + 1,
+  });
+  tick(m, { x: 1 });
+  assert.ok(a.skill.frost > 0);
+  assert.equal(a.skill.inWater, false);
+  m.zones.length = 0;
+  tick(m);
+  assert.ok(a.skill.inWater);
+  a.vx = a.vz = 0;
+  a.skill.stun = m.time + 0.5;
+  tick(m, { x: 1 });
+  assert.equal(a.vx, 0);
+  assert.equal(a.skill.inWater, false);
 });
 
 test("雪球按实际位移充能；风暴有位移、限制爆发，在商店冻结", () => {
@@ -291,7 +321,7 @@ test("幻影影返正常计入对手出局，一次回场后须重新等待", ()
   assert.ok(b.out > 0);
 });
 
-test("小鲨的命中爆发不触发暗影，入水被动独立计时", () => {
+test("小鲨水域被动与真实连击爆发独立", () => {
   const { m, a, b } = setup("finn");
   Object.assign(a, {
     x: -5,
@@ -303,13 +333,18 @@ test("小鲨的命中爆发不触发暗影，入水被动独立计时", () => {
   tick(m, { press: true, aim: b });
   run(m, 0.3);
   assert.ok(a.burstUntil > m.time);
-  assert.equal(a.skill.waterBurstUntil, 0);
-  assert.equal(a.skill.immuneWater, false);
+  assert.equal(a.skill.inWater, false);
+  const previousBurst = a.burstUntil;
   Object.assign(a, { x: 0, z: 0 });
   tick(m);
   assert.ok(m.events.some((e) => e.kind === "finn-water"));
-  assert.equal(a.skill.waterBurstUntil, a.burstUntil);
-  assert.ok(a.skill.immuneWater);
+  assert.equal(a.burstUntil, previousBurst);
+  assert.ok(a.skill.inWater);
+  assert.ok(!m.events.some((e) => e.kind === "momentum"));
+  Object.assign(a, { x: -5, z: -20 });
+  tick(m);
+  assert.equal(a.skill.inWater, false);
+  assert.equal(a.burstUntil, previousBurst);
 });
 
 test("小鲨巨浪只命中瞄准扇形，能扫到原范围外的前方目标", () => {

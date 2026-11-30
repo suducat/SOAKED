@@ -1,3 +1,4 @@
+import "./match-hud.css";
 import { createLoadingScene, type LoadingStep } from "./loading-scene.ts";
 import { scenePortrait as crewPortrait } from "./scene-art.ts";
 import { equipmentImage } from "./equipment-image.ts";
@@ -19,7 +20,7 @@ import {
   WALLS,
 } from "./config.ts";
 import type { CrewId, Point, Weapon } from "./config.ts";
-import { dryAt, Match, neutral, shallow, shadowed } from "./game.ts";
+import { dryAt, finnSwimming, Match, neutral, shallow, shadowReady, shadowed } from "./game.ts";
 import { cardArt } from "./card-art.ts";
 import { unavailable } from "./shop.ts";
 import type { Event, Input } from "./game.ts";
@@ -256,13 +257,17 @@ async function start(training: boolean) {
       ]);
       if (!active()) return;
       sequence.report("engine", "map");
+      sequence.begin("map");
       if (!view) {
         view = new View(canvas, get("world"));
         syncSettings();
       }
       sequence.report("map", "crew");
-      await view.warmMatch(nextMatch, report);
-      if (active()) view.attach(nextMatch);
+      await view.warmMatch(nextMatch, report, (...steps) => sequence.begin(...steps));
+      if (active()) {
+        sequence.begin("scene");
+        view.attach(nextMatch);
+      }
     };
     await Promise.race([
       prepare(),
@@ -294,6 +299,7 @@ async function start(training: boolean) {
   dropUntil = 0;
   hitUntil = 0;
   momentumCue = 0;
+  steamHudUntil = 0;
   announce(
     training
       ? touchMode
@@ -516,9 +522,21 @@ function setupHUD() {
   hud.innerHTML = `<span class="hud-brand" aria-hidden="true">SOAKED<i>!</i></span><header class="scoreboard"><div class="team aqua"><div><b><i aria-hidden="true">≋</i> 碧浪</b><strong id="score0"></strong></div><div class="meter"><i id="fill0"></i></div></div>
   <div class="timer"><strong id="clock"></strong><span id="match-type">水箱大战</span></div>
   <div class="team coral"><div><b>珊瑚 <i aria-hidden="true">✦</i></b><strong id="score1"></strong></div><div class="meter"><i id="fill1"></i></div></div></header>
-  <section class="status"><div class="wet-label"><span><i aria-hidden="true">◆</i> 湿透值</span><b id="wet-value"></b></div><div class="meter wet"><i id="wet-meter"></i></div><div class="momentum-label"><i aria-hidden="true">ϟ</i><span id="momentum-status"></span></div><div class="meter momentum"><i id="momentum-meter"></i></div>
+  <section class="status match-vitals" aria-label="湿透与连击">
+    <div class="wet-label"><span><i aria-hidden="true">◒</i> 湿透值</span><b id="wet-value"></b></div>
+    <div class="vitals-meter wet"><i id="wet-meter"></i></div>
+    <div class="momentum-label"><i aria-hidden="true">ϟ</i><span id="momentum-status"></span><span id="momentum-value"></span></div>
+    <div class="vitals-meter momentum"><i id="momentum-meter"></i></div>
   </section>
-  <aside id="crew-hud" class="crew-hud"><img id="crew-hud-portrait" alt=""><i id="crew-hud-icon"></i><div><strong id="crew-hud-name"></strong><span id="crew-hud-state"></span><div class="meter"><i id="crew-hud-meter"></i></div></div></aside><section class="kit"><img id="hud-weapon-art" alt="" hidden><div class="weapon-row"><b id="weapon"></b><strong id="water-count"></strong></div><div id="clips" class="clips"></div><div class="kit-row"><span id="pack"></span><span id="gadget"></span></div></section>
+  <aside id="crew-hud" class="crew-hud match-skill">
+    <div class="skill-dial"><img id="crew-hud-portrait" alt=""><i id="crew-hud-icon" aria-hidden="true"></i><strong id="crew-hud-seconds"></strong></div>
+    <div class="skill-copy"><strong id="crew-hud-name"></strong><span id="crew-hud-state"></span><small id="crew-hud-passive" hidden></small></div>
+  </aside>
+  <section class="kit match-kit" aria-label="水具与道具">
+    <img id="hud-weapon-art" alt="" hidden>
+    <div class="weapon-row"><b id="weapon"></b><span><strong id="water-count"></strong><small id="water-max"></small></span></div>
+    <div id="clips" class="clips"></div><div class="kit-row"><span id="pack"></span><span id="gadget"></span></div>
+  </section>
   <canvas id="map" class="minimap" width="225" height="144" aria-label="小地图"></canvas>
   <div class="tipbar" id="prompt"></div><div class="notice" id="notice"></div><div class="overlay-stats" id="tab-board" hidden></div>
   `;
@@ -527,6 +545,12 @@ const write = (id: string, value: string) => {
   const el = get(id);
   if (el && el.textContent !== value) el.textContent = value;
 };
+const fillMeter = (id: string, ratio: number) => {
+  const el = get(id);
+  const size = String(Math.round(ratio * 1000) / 1000);
+  if (el.style.getPropertyValue("--fraction") !== size) el.style.setProperty("--fraction", size);
+};
+let steamHudUntil = 0;
 const width = (id: string, n: number) => {
   const el = get(id);
   const size = n + "%";
@@ -554,18 +578,12 @@ function paintHUD() {
     "burst-player",
     match.surge || (a.burstUntil > match.time && !a.skill.frost),
   );
-  write(
-    "momentum-status",
-    a.burstUntil > match.time
-      ? "连击爆发 · " + (a.burstUntil - match.time).toFixed(1) + "s"
-      : "连击能量",
-  );
-  width(
-    "momentum-meter",
-    a.burstUntil > match.time
-      ? pct(a.burstUntil - match.time, R.momentumDuration)
-      : pct(a.momentum, R.momentumGoal),
-  );
+  const duration = Math.max(0, a.burstUntil - match.time);
+  const energy = duration ? duration / R.momentumDuration : a.momentum / R.momentumGoal;
+  write("momentum-status", duration ? a.skill.frost ? "爆发受抑" : "连击爆发" : energy > 0.8 ? "即将爆发" : "连击能量");
+  write("momentum-value", duration ? duration.toFixed(1) + "s" : "");
+  get("momentum-meter").parentElement!.dataset.burst = duration ? "active" : "charge";
+  fillMeter("momentum-meter", energy);
   const c = a.crew ? CREW[a.crew] : undefined;
   const skillHud = get("crew-hud");
   skillHud.hidden = !c;
@@ -576,23 +594,24 @@ function paintHUD() {
     const portrait = get<HTMLImageElement>("crew-hud-portrait");
     const url = crewPortrait(a.crew!);
     if (portrait.getAttribute("src") !== url) portrait.src = url;
+    const color = "#" + c.color.toString(16).padStart(6, "0");
+    if (skillHud.style.getPropertyValue("--crew-ink") !== color) skillHud.style.setProperty("--crew-ink", color);
     write("crew-hud-icon", c.icon);
-    write("crew-hud-name", c.name + " · " + c.active);
-    write(
-      "crew-hud-state",
-      (issue === "冷却中"
-        ? Math.ceil(seconds) + "s"
-        : issue || (touchMode ? "技能可用" : "右键可用")) +
-        (a.skill.shield ? " · 护盾 " + Math.ceil(a.skill.shield) : "") +
-        (a.skill.frost ? " · 冰霜" : "") +
-        (a.skill.veilUntil > match.time
-          ? " · 隐身"
-          : a.crew === "shadow" &&
-              match.time - a.skill.aliveSince >= CREW.shadow.reviveAfter
-            ? " · 影返就绪"
-            : ""),
-    );
-    width("crew-hud-meter", 100 - pct(seconds, c.cooldown));
+    write("crew-hud-name", c.active);
+    write("crew-hud-seconds", seconds ? String(Math.ceil(seconds)) : "");
+    write("crew-hud-state", issue && issue !== "冷却中" ? issue : issue || (touchMode ? "技能键" : "右键 · 就绪"));
+    fillMeter("crew-hud", 1 - Math.min(1, seconds / c.cooldown));
+    const passive = a.crew === "finn" && finnSwimming(a, match.time) ? "≋ 水域疾游" :
+      a.crew === "pulse" && a.skill.shield ? "⬡ 护盾 " + Math.ceil(a.skill.shield) :
+      a.crew === "rush" && a.skill.swift > match.time ? "➤ 逆浪疾行" :
+      a.crew === "shadow" && shadowReady(a, match.time) ? "∞ 影返就绪" :
+      a.crew === "shadow" && a.skill.veilUntil > match.time ? "◇ 隐身" :
+      a.crew === "snowball" && !duration && a.momentum > 0 && Math.hypot(a.vx, a.vz) >= CREW.snowball.runSpeed ? "❄ 移动充能" :
+      a.crew === "steam" && match.time < steamHudUntil ? "♨ 蒸汽循环" :
+      a.skill.frost > 0 ? "❄ 冰霜" : "";
+    const marker = get("crew-hud-passive");
+    marker.hidden = !passive;
+    if (passive) write("crew-hud-passive", passive);
     const frost =
       a.skill.frost > 0
         ? (((0.25 + a.skill.frost * 0.65) * settings.effects) / 100).toFixed(2)
@@ -601,7 +620,8 @@ function paintHUD() {
       document.body.style.setProperty("--frost", frost);
   }
   write("wet-value", Math.ceil(a.wet) + "%");
-  width("wet-meter", pct(a.wet, R.wetMax));
+  fillMeter("wet-meter", a.wet / R.wetMax);
+  get("wet-meter").parentElement!.dataset.wet = a.wet >= 80 ? "danger" : a.wet >= 60 ? "warning" : "fresh";
   write("weapon", a.hose >= 0 ? "固定水管" : w.name);
   const weaponArt = get<HTMLImageElement>("hud-weapon-art");
   weaponArt.hidden = a.hose >= 0;
@@ -614,11 +634,12 @@ function paintHUD() {
       : a.hose >= 0
         ? Math.ceil(a.hoseUntil - match.time) + "s"
         : a.swap > R.swapTime * 0.55
-          ? Math.floor(a.swapFrom ?? a.clips[a.clip]) + " / " + w.capacity
-          : Math.floor(a.clips[a.clip]) + " / " + w.capacity,
+          ? String(Math.floor(a.swapFrom ?? a.clips[a.clip]))
+          : String(Math.floor(a.clips[a.clip])),
   );
+  write("water-max", match.surge || a.hose >= 0 ? "" : " / " + w.capacity);
   const key =
-    a.weapon +
+    a.hose + ":" + a.weapon +
     ":" +
     a.clip +
     ":" +
@@ -626,12 +647,12 @@ function paintHUD() {
   if (clipKey !== key) {
     clipKey = key;
     get("clips").innerHTML =
-      a.clips
+      (a.hose >= 0 ? [] : a.clips)
         .map(
           (v, i) =>
-            `<div class="clip ${i === a.clip ? "active" : ""}" title="弹夹 ${i + 1} · ${Math.floor(v)}"><div class="clip-water" style="height:${pct(v, w.capacity)}%"></div></div>`,
+            `<div class="clip ${a.weapon === "bucket" ? "clip-bucket" : ""} ${i === a.clip ? "active" : ""}" title="${a.weapon === "bucket" ? "储水桶" : "弹夹 " + (i + 1)} · ${Math.floor(v)}"><div class="clip-water" style="height:${pct(v, w.capacity)}%"></div></div>`,
         )
-        .join("") + (a.clips.length > 1 ? "<kbd>R</kbd>" : "");
+        .join("") + (a.hose < 0 && a.clips.length > 1 ? "<kbd>R</kbd>" : "");
   }
   write(
     "pack",
@@ -854,6 +875,8 @@ function onEvent(e: Event) {
   if (e.target === 0 && e.kind === "stun") shockAt = match.time;
   if (e.owner === 0 && e.kind === "shadow-return")
     announce("影返 · 已复活", 1.4);
+  if (e.owner === 0 && e.kind === "flag" && match.player.crew === "steam")
+    steamHudUntil = match.time + 1.1;
   if (e.target === 0 && e.kind === "steam-heal" && e.value)
     announce("蒸汽恢复 −" + Math.round(e.value) + " 湿透", 1.05);
   if (e.owner === 0 && match.player.crew) {
@@ -1392,6 +1415,12 @@ if (import.meta.env.DEV && new URLSearchParams(location.search).has("animation")
       },
       (enabled) => view?.debugHitRange(enabled),
       () => view?.debugScreen(),
+      (visible) => view?.debugNozzle(visible),
+      (command) => {
+        if (!match?.training || mode !== "play") return;
+        if (command === "fall") match.player.out = R.reset;
+        else if (match.player.out) match.player.out = FIXED_STEP;
+      },
     );
     animationInspector.update();
   });

@@ -387,7 +387,7 @@ export class Effects {
     this.arc.geometry.getAttribute("position").needsUpdate = true;
   }
 
-  private waterFan(event: Event) {
+  private waterFan(event: Event, outlet?: T.Vector3) {
     const stream = this.streams[this.streamCursor++ % this.streams.length];
     const mesh = stream.mesh;
     stream.age = 0;
@@ -395,7 +395,7 @@ export class Effects {
     mesh.visible = true;
     mesh.material.uniforms.color.value.setHex(event.team ? 0xf1b584 : 0x63d9d7);
     mesh.geometry = fanGeometry;
-    mesh.position.set(event.x, 0.25, event.z);
+    mesh.position.set(outlet?.x ?? event.x, outlet?.y ?? 0.25, outlet?.z ?? event.z);
     mesh.rotation.set(0, -(event.angle ?? 0), 0);
     mesh.scale.setScalar(0.2);
   }
@@ -416,7 +416,7 @@ export class Effects {
     w.swell = swell;
     w.mesh.visible = true;
   }
-  event(event: Event, actor: Actor | undefined) {
+  event(event: Event, actor: Actor | undefined, outlet?: T.Vector3) {
     switch (event.kind) {
       case "momentum":
         this.accent(event.x, event.z, 0.43, 2.3, 0xe5fd8d);
@@ -469,7 +469,7 @@ export class Effects {
         );
         break;
       case "bucket":
-        this.waterFan(event);
+        this.waterFan(event, outlet);
         this.accent(
           event.x + Math.cos(event.angle ?? 0) * 2.5,
           event.z + Math.sin(event.angle ?? 0) * 2.5,
@@ -544,6 +544,7 @@ export class Effects {
     match: Match | null,
     blend = 1,
     nozzles: (T.Vector3 | undefined)[] = [],
+    outlets?: ReadonlyMap<number, T.Vector3>,
   ) {
     for (const w of this.skillWaves) {
       if (!w.mesh.visible) continue;
@@ -638,12 +639,13 @@ export class Effects {
     for (const shot of match?.shots ?? []) {
       const shotX = T.MathUtils.lerp(shot.previous.x, shot.x, blend);
       const shotZ = T.MathUtils.lerp(shot.previous.z, shot.z, blend);
-      const nozzle = nozzles[shot.owner];
+      const nozzle = outlets?.get(shot.id);
       const distance = shot.reach - shot.left;
-      const join =
-        nozzle && shot.kind !== "hose"
-          ? 1 - T.MathUtils.smoothstep(distance, 0, 0.8)
-          : 0;
+      const join = nozzle ? 1 - T.MathUtils.smoothstep(distance, 0, 2.5) : 0;
+      const angle = Math.atan2(shot.vz, shot.vx);
+      const vx = Math.cos(angle), vz = Math.sin(angle);
+      const visualX = nozzle ? T.MathUtils.lerp(shotX, nozzle.x + vx * distance, join) : shotX;
+      const visualZ = nozzle ? T.MathUtils.lerp(shotZ, nozzle.z + vz * distance, join) : shotZ;
       const progress = distance / shot.reach;
       const fall = T.MathUtils.smoothstep(progress, 0.69, 1);
       const fast = shot.kind === "electric" || shot.kind === "hose";
@@ -652,12 +654,11 @@ export class Effects {
         radius *
         (shot.kind === "hose" ? 6.5 : fast ? 7.1 : 6.0) *
         T.MathUtils.lerp(1.13, 0.72, fall);
-      const angle = Math.atan2(shot.vz, shot.vx);
       const o = this.transform;
       o.position.set(
-        shotX - Math.cos(angle) * length * 0.41,
+        visualX - vx * length * 0.41,
         T.MathUtils.lerp(Y, nozzle?.y ?? Y, join) * (1 - fall) + 0.23 * fall,
-        shotZ - Math.sin(angle) * length * 0.41,
+        visualZ - vz * length * 0.41,
       );
       o.rotation.y = -angle;
       o.scale.set(

@@ -38,12 +38,8 @@ export interface CrewState {
   swift: number;
   markedBy: number;
   markUntil: number;
-  waterAt: number;
-  waterReady: number;
-  waterBurstUntil: number;
   inWater: boolean;
   frost: number;
-  immuneWater: boolean;
   action: number;
   veilUntil: number;
   aliveSince: number;
@@ -55,12 +51,8 @@ const newCrewState = (): CrewState => ({
   swift: 0,
   markedBy: -1,
   markUntil: 0,
-  waterAt: 0,
-  waterReady: 0,
-  waterBurstUntil: 0,
   inWater: false,
   frost: 0,
-  immuneWater: false,
   action: 0,
   veilUntil: 0,
   aliveSince: 0,
@@ -165,6 +157,8 @@ export interface Event extends Point {
   weapon?: Weapon | "hose";
   to?: Point;
   angle?: number;
+  shotId?: number;
+  hoseId?: number;
 }
 export interface Input {
   x: number;
@@ -213,6 +207,8 @@ const onBridge = (p: Point) =>
 const waterAt = (p: Point) =>
   onBridge(p) ? -1 : POOLS.findIndex((pool) => insidePool(p, pool));
 export const shallow = (p: Point) => waterAt(p) >= 0;
+export const finnSwimming = (a: Actor, time: number) =>
+  a.crew === "finn" && !a.out && a.skill.frost === 0 && a.skill.stun <= time && shallow(a);
 export const shadowReady = (a: Actor, time: number) =>
   a.crew === "shadow" &&
   !a.out &&
@@ -446,8 +442,8 @@ export class Match {
     if (a.skill.ready > this.time) return "冷却中";
     return "";
   }
-  private startBurst(a: Actor, refresh = false) {
-    if (a.skill.frost > 0 || (!refresh && a.burstUntil > this.time))
+  private startBurst(a: Actor) {
+    if (a.skill.frost > 0 || a.burstUntil > this.time)
       return false;
     a.burstUntil = this.time + R.momentumDuration;
     a.momentum = R.momentumGoal;
@@ -976,6 +972,7 @@ export class Match {
     if (distance(a, i.aim) > 0.1)
       a.angle = Math.atan2(i.aim.z - a.z, i.aim.x - a.x);
     if (a.skill.stun > this.time) {
+      a.skill.inWater = false;
       a.vx *= Math.exp(-16 * dt);
       a.vz *= Math.exp(-16 * dt);
       this.move(a, dt);
@@ -1071,6 +1068,7 @@ export class Match {
       (momentum ? R.momentumSpeed : 1) *
       (a.boost ? R.soapSpeed : 1) *
       (pool && !a.gear.has("shoes") ? R.shallowFactor : 1);
+    if (finnSwimming(a, this.time)) speed *= CREW.finn.waterSpeed;
     if (a.gear.has("pack"))
       speed *= 1 - R.packPenalty * (0.45 + (0.55 * a.pack) / R.packCapacity);
     if (a.slowUntil > this.time) speed *= R.hitSlow;
@@ -1165,22 +1163,9 @@ export class Match {
     const filling = a.fill;
     const wetGround = shallow(a);
     if (a.crew === "finn") {
-      if (wetGround) {
-        if (
-          !a.skill.inWater &&
-          this.time >= a.skill.waterReady &&
-          this.startBurst(a, true)
-        ) {
-          a.skill.waterReady = this.time + CREW.finn.waterCooldown;
-          a.skill.waterBurstUntil = a.burstUntil;
-          this.emit("finn-water", a, a.id);
-        }
-        a.skill.inWater = true;
-        a.skill.waterAt = this.time;
-      } else if (this.time - a.skill.waterAt > CREW.finn.edgeGrace)
-        a.skill.inWater = false;
-      a.skill.immuneWater =
-        a.skill.frost === 0 && a.skill.waterBurstUntil > this.time;
+      const swimming = finnSwimming(a, this.time);
+      if (swimming && !a.skill.inWater) this.emit("finn-water", a, a.id);
+      a.skill.inWater = swimming;
     }
     const fillClip = a.fill
       ? a.clips[a.clip] < w.capacity
@@ -1228,7 +1213,7 @@ export class Match {
     else if (wetGround) {
       if (
         a.protectedUntil <= this.time &&
-        !a.skill.immuneWater &&
+        !a.skill.inWater &&
         a.wet < R.poolWetLimit
       )
         a.wet = Math.min(R.poolWetLimit, a.wet + dt * R.poolWetRate);
@@ -1556,6 +1541,10 @@ export class Match {
       kind,
     });
     this.emit("shot", p, a.id, undefined, undefined, a.team, kind);
+    const event = this.events[this.events.length - 1];
+    event.shotId = this.sequence;
+    event.hoseId = a.hose;
+    event.angle = angle;
   }
   private trace(
     s: Point,

@@ -7,7 +7,7 @@ import { ComicEffects } from "./comic-effects.ts";
 import * as T from "three";
 import { Effects } from "./effects.ts";
 import { balloonHeight, type Match, shallow, shadowed } from "./game.ts";
-import { CREW, POOLS, RULES as R, TANKS, TEAMS } from "./config.ts";
+import { CREW, HOSES, POOLS, RULES as R, TANKS, TEAMS } from "./config.ts";
 import type { Point } from "./config.ts";
 import type { Actor, Event } from "./game.ts";
 import { ball, box, makeArena, mesh, ring, sphereGeo } from "./models.ts";
@@ -137,12 +137,16 @@ export class View {
   private constrained: boolean;
   private comicFx: ComicEffects;
   private readonly nozzlePoint = new T.Vector3();
-  private readonly nozzles = new Map<number, Event>();
+  private readonly nozzles: Event[] = [];
+  private readonly shotOutlets = new Map<number, T.Vector3>();
+  private readonly outletPool: T.Vector3[] = [];
+  private readonly liveOutlets = new Set<number>();
   private readonly activeNozzles: (T.Vector3 | undefined)[] = [];
   private readonly beamOwners = new Set<number>();
   private readonly muzzleCache = new Map<number, T.Vector3>();
   private readonly actorBounds = new T.Sphere(new T.Vector3(), 2.1);
   private hitRings?: T.Group;
+  private debugOutlet?: T.Mesh;
   private readonly zoneBounds = new T.Sphere(new T.Vector3(), 5);
   private resolution: number;
   private scaleLimit: number;
@@ -164,6 +168,7 @@ export class View {
     markers: HTMLElement,
   ) {
     this.markers = markers;
+    canvas.addEventListener("webglcontextrestored", () => { this.uploaded = new WeakMap(); });
     this.renderer = new T.WebGLRenderer({
       canvas,
       antialias: hardwareAntialias(),
@@ -418,26 +423,33 @@ export class View {
       this.needsRender = true;
     });
   }
-  async warmMatch(match: Match, report: (step: LoadingStep) => void) {
+  private uploaded = new WeakMap<T.Texture, number>();
+
+  async warmMatch(match: Match, report: (step: LoadingStep) => void, begin: (...steps: LoadingStep[]) => void) {
     const crews = new Set(match.actors.map((actor) => actor.crew ?? "rush"));
     const ready = async <T>(step: LoadingStep, task: Promise<T>) => {
       const result = await task;
       report(step);
       return result;
     };
+    begin("crew", "equipment", "effects");
     const [atlases, gear, effects] = await Promise.all([
       ready("crew", Promise.all(Array.from(crews, prepareComic))),
       ready("equipment", Promise.all((["manual", "electric", "charge", "bucket", "goggles", "coat"] as const).map(prepareEquipment))),
       ready("effects", prepareArenaTextures()),
     ]);
+    begin("gpu");
     for (const atlas of atlases) {
       const limit = this.renderer.capabilities.maxTextureSize;
       const image = atlas.image as HTMLImageElement;
       if (Math.max(image.width, image.height) > limit)
         throw new Error("角色图集超过当前设备支持的纹理尺寸");
-      this.renderer.initTexture(atlas);
     }
-    for (const texture of [...gear, ...effects]) this.renderer.initTexture(texture);
+    for (const texture of [...atlases, ...gear, ...effects]) {
+      if (this.uploaded.get(texture) === texture.version) continue;
+      this.renderer.initTexture(texture);
+      this.uploaded.set(texture, texture.version);
+    }
     report("gpu");
   }
   get animationDebug() {
@@ -447,6 +459,20 @@ export class View {
     if (!import.meta.env.DEV || !this.avatars[0]) return;
     const { x, z } = this.avatars[0].root.position;
     return this.aimScreen({ x, z });
+  }
+  debugNozzle(visible: boolean) {
+    if (!import.meta.env.DEV) return;
+    if (visible && !this.debugOutlet) {
+      this.debugOutlet = new T.Mesh(DROPLET_GEOMETRY,
+        new T.MeshBasicMaterial({ color: 0xff76df, depthTest: false }));
+      this.debugOutlet.scale.setScalar(.14);
+      this.debugOutlet.renderOrder = 60;
+      this.scene.add(this.debugOutlet);
+    }
+    if (this.debugOutlet) {
+      this.debugOutlet.userData.enabled = visible;
+      this.debugOutlet.visible = visible;
+    }
   }
   debugHitRange(enabled: boolean) {
     if (!import.meta.env.DEV) return;
@@ -477,7 +503,8 @@ export class View {
     this.markers.replaceChildren();
     this.feedback.clear();
     this.comicFx.clear();
-    this.nozzles.clear();
+    this.nozzles.length = 0;
+    this.shotOutlets.clear();
     this.muzzleCache.clear();
     for (const tank of this.tanks) tank.scale.y = 0.05;
     this.needsRender = true;
@@ -494,6 +521,7 @@ export class View {
   }
   leaveMatch() {
     this.debugHitRange(false);
+    this.debugNozzle(false);
     this.clearAvatars();
     this.avatars = [];
     this.markers.replaceChildren();
@@ -640,7 +668,7 @@ export class View {
       }
     }
     const actor = e.owner === undefined ? undefined : match.actors[e.owner];
-    this.feedback.event(e, actor);
+    if (e.kind !== "bucket") this.feedback.event(e, actor);
     const animated =
       e.kind === "steam-heal" && e.target !== undefined
         ? this.avatars[e.target]
@@ -649,14 +677,9 @@ export class View {
     if (e.kind === "flag") a?.comic?.signal("celebrate");
     if (e.kind === "surge")
       for (const v of this.avatars) v.comic?.signal("surge");
-    if (this.effects > 0) {
-      this.comicFx.event(e, actor);
-      if (
-        e.owner !== undefined &&
-        (e.kind === "shot" || e.kind === "beam" || e.kind === "bucket")
-      )
-        this.nozzles.set(e.owner, e);
-    }
+    const discharge = e.owner !== undefined && (e.kind === "shot" || e.kind === "beam" || e.kind === "bucket");
+    if (discharge) this.nozzles.push(e);
+    else if (this.effects > 0) this.comicFx.event(e, actor);
     if (
       e.owner === 0 &&
       ["momentum", "skill-rush", "skill-pulse", "goal", "fill-end"].includes(
@@ -1141,20 +1164,23 @@ export class View {
         );
       this.tanks[i].position.y = 0.5 + this.tanks[i].scale.y / 2;
     }
-    for (const [id, e] of this.nozzles) {
+    for (const e of this.nozzles) {
+      const id = e.owner!;
       const actor = match?.actors[id];
       if (!this.avatars[id]?.root.visible) continue;
-      const anchor =
-        e.weapon !== "hose" &&
-        this.avatars[id]?.comic?.nozzle(this.nozzlePoint);
-      if (!anchor) this.nozzlePoint.set(e.x, 1.02, e.z);
-      this.comicFx.nozzle(
-        this.nozzlePoint,
-        e.weapon,
-        e.angle ?? actor?.angle ?? 0,
-      );
+      const hose = e.hoseId !== undefined && e.hoseId >= 0 ? HOSES[e.hoseId] : undefined;
+      const point = hose ? this.nozzlePoint.set(hose.x + 0.12, 1.29, hose.z) :
+        this.avatars[id]?.comic?.nozzle(this.nozzlePoint) ?? this.nozzlePoint.set(e.x, 1.02, e.z);
+      if (e.shotId !== undefined) {
+        const outlet = this.outletPool.pop() ?? new T.Vector3();
+        this.shotOutlets.set(e.shotId, outlet.copy(point));
+      }
+      if (e.kind === "bucket") {
+        this.feedback.event(e, actor, point);
+        if (this.effects > 0) this.comicFx.event(e, actor, point);
+      } else if (this.effects > 0) this.comicFx.nozzle(point, e.weapon, e.angle ?? actor?.angle ?? 0);
     }
-    this.nozzles.clear();
+    this.nozzles.length = 0;
     this.activeNozzles.fill(undefined);
     for (const actor of match?.actors ?? []) {
       if (
@@ -1171,7 +1197,23 @@ export class View {
         this.activeNozzles[actor.id] =
           this.avatars[actor.id]?.comic?.nozzle(cached);
     }
-    this.feedback.render(paused ? 0 : dt, match, blend, this.activeNozzles);
+    if (import.meta.env.DEV && this.debugOutlet) {
+      const hose = match && match.player.hose >= 0 ? HOSES[match.player.hose] : undefined;
+      const anchor = hose ? this.debugOutlet.position.set(hose.x + .12, 1.29, hose.z) :
+        this.avatars[0]?.comic?.nozzle(this.debugOutlet.position);
+      this.debugOutlet.visible = Boolean(this.debugOutlet.userData.enabled && anchor);
+    }
+    this.feedback.render(paused ? 0 : dt, match, blend, this.activeNozzles, this.shotOutlets);
+    if (this.shotOutlets.size) {
+      this.liveOutlets.clear();
+      if (match) for (const shot of match.shots)
+        if (shot.reach - shot.left < 2.5) this.liveOutlets.add(shot.id);
+      for (const [id, outlet] of this.shotOutlets) {
+        if (this.liveOutlets.has(id)) continue;
+        this.shotOutlets.delete(id);
+        this.outletPool.push(outlet);
+      }
+    }
     this.comicFx.render(paused ? 0 : dt, this.camera, this.effects);
     this.drawZones(match);
     if (!paused) this.integrate(dt);

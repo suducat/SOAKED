@@ -102,7 +102,7 @@ export class ComicEffects {
     e.tilt = tilt;
     e.time = 0;
   }
-  event(e: Event, a?: Actor) {
+  event(e: Event, a?: Actor, outlet?: T.Vector3) {
     const { x, z } = e,
       direction = e.angle ?? a?.angle ?? 0;
     if (a?.crew && e.kind === "skill-" + a.crew) {
@@ -214,9 +214,9 @@ export class ComicEffects {
       const facing = front < 0 ? -1 : 1;
       this.water.add(
         "bucket",
-        x + front * 2.45,
-        1.55,
-        z + side * 2.45,
+        (outlet?.x ?? x) + front * 1.85,
+        outlet?.y ?? 1.55,
+        (outlet?.z ?? z) + side * 1.85,
         4.9,
         0.69,
         -side * facing * 0.33,

@@ -1,119 +1,171 @@
 import type { Action, Facing, Locomotion } from "./comic-motion.ts";
 
 type DirectionKey = `${Facing}:${Facing}`;
-type PoseAction = Action | "dark" | "entrance" | "pour";
+export type PoseAction = Action | "dark" | "entrance" | "return" | "pour";
+type Directions = Partial<Record<Facing, WholeBodyClip>>;
+type Pairs = Partial<Record<DirectionKey, WholeBodyClip>>;
 
-export type WholeBodyClip = {
-  frames: readonly number[];
-  mirror?: boolean;
-};
-
+export type WholeBodyClip = { frames: readonly number[]; mirror?: boolean };
 export type WholeBodyClips = {
-  idle: Partial<Record<Facing, WholeBodyClip>>;
-  aim: Partial<Record<Facing, WholeBodyClip>>;
-  jog: Partial<Record<Facing, WholeBodyClip>>;
-  run: Partial<Record<DirectionKey, WholeBodyClip>>;
-  slide: Partial<Record<DirectionKey, WholeBodyClip>>;
-  turn?: Partial<Record<DirectionKey, WholeBodyClip>>;
-  stop?: Partial<Record<Facing, WholeBodyClip>>;
-  refill?: Partial<Record<Facing, WholeBodyClip>>;
-  refillMoving?: Partial<Record<Facing, WholeBodyClip>>;
-  reloadMoving?: Partial<Record<Facing, WholeBodyClip>>;
-  skill?: Partial<Record<Facing, WholeBodyClip>>;
-  special?: Partial<Record<PoseAction | "surrender", Partial<Record<Facing, WholeBodyClip>>>>;
+  idle: Directions;
+  aim: Directions;
+  jog: Directions;
+  run: Pairs;
+  slide: Pairs;
+  turn?: Pairs;
+  start?: Directions;
+  stop?: Directions;
+  refill?: Directions;
+  refillMoving?: Directions;
+  reloadMoving?: Directions;
+  pourMoving?: Directions;
+  pourSlide?: Directions;
+  skill?: Directions;
+  special?: Partial<Record<PoseAction | "surrender", Directions>>;
 };
 
-const reflect = (direction: Facing): Facing =>
-  direction === "left" ? "right" : direction === "right" ? "left" : direction;
+export type ClipClock = "idle" | "aim" | "gait" | "start" | "stop" | "turn" | "slide" |
+  "refill" | "reload" | "skill" | "surrender" | "entrance" | "return" | "pour" | "darkIdle" |
+  "celebrate" | "passive" | "victory" | "hit";
 
-// The sprite keeps its grip between shots. A press/release entirely between
-// paints is still represented by its shot event.
+const reflect = (x: Facing): Facing => x === "left" ? "right" : x === "right" ? "left" : x;
+type Selected = { indices: readonly number[]; mirror: boolean; clock: ClipClock; name: string; fallback: string };
+
+function direction(
+  entries: Directions | undefined, facing: Facing, name: string, clock: ClipClock,
+  fallback = true,
+): Selected | undefined {
+  if (!entries) return;
+  const other = reflect(facing);
+  const key = entries[facing] ? facing : entries[other] ? other :
+    fallback ? (["right", "front", "back", "left"] as const).find((d) => entries[d]) : undefined;
+  const clip = key && entries[key];
+  if (!clip?.frames.length) return;
+  const mirror = (key === "right" && facing === "left") || (key === "left" && facing === "right");
+  return { indices: clip.frames, mirror: mirror !== Boolean(clip.mirror), clock,
+    name: `${name}.${key}`, fallback: key === facing ? "" : key === other ? "mirror" : `missing ${facing}` };
+}
+
+function pair(entries: Pairs | undefined, travel: Facing, aim: Facing, clock: ClipClock, name: string, approximate = false): Selected | undefined {
+  if (!entries) return;
+  let key: DirectionKey = `${travel}:${aim}`;
+  let clip = entries[key];
+  let mirror = false;
+  let fallback = "";
+  if (!clip) {
+    key = `${reflect(travel)}:${reflect(aim)}`;
+    clip = entries[key];
+    if (clip) { mirror = true; fallback = "mirror"; }
+  }
+  if (!clip && approximate) {
+    fallback = `missing ${travel}:${aim}`;
+    const other = reflect(travel);
+    const keys: DirectionKey[] = [`${travel}:${travel}`, `${travel}:right`, `${other}:${other}`, `${other}:right`, "right:right"];
+    for (const entry of keys) {
+      if (!entries[entry]) continue;
+      clip = entries[entry];
+      key = entry;
+      mirror = travel === "left" && entry.startsWith("right:") || travel === "right" && entry.startsWith("left:");
+      break;
+    }
+  }
+  if (!clip?.frames.length) return;
+  return { indices: clip.frames, mirror: mirror !== Boolean(clip.mirror), clock, name: `${name}.${key}`, fallback };
+}
+
+const specialClocks = {
+  dark: "darkIdle", entrance: "entrance", return: "return", pour: "pour",
+  celebrate: "celebrate", passive: "passive", victory: "victory", hit: "hit", reload: "reload",
+} as const;
+
+// Selection is independent of the time source so missing coverage cannot make
+// an unrelated clip inherit an action's elapsed time.
+export function selectBodyClip(
+  clips: WholeBodyClips, state: Locomotion, travel: Facing, aim: Facing,
+  shooting: boolean, action: PoseAction = "none",
+): Selected | undefined {
+  const moving = state === "start" || state === "run" || state === "burst_run";
+  if (state === "surrender") return direction(clips.special?.surrender, aim, "special.surrender", "surrender");
+  if (action === "entrance" || action === "return" || action === "victory") {
+    const selected = direction(clips.special?.[action], aim, `special.${action}`, action);
+    if (selected) return selected;
+  }
+  if (action === "skill") {
+    const selected = direction(clips.skill, moving ? travel : aim, "skill", "skill");
+    if (selected) return selected;
+  }
+  if (state === "slide") {
+    if (action === "pour") {
+      const selected = direction(clips.pourSlide, aim, "pourSlide", "pour");
+      if (selected) return selected;
+    }
+    return pair(clips.slide, travel, shooting ? aim : travel, "slide", "slide", true);
+  }
+  if (action === "pour" && moving) {
+    const selected = direction(clips.pourMoving, aim, "pourMoving", "pour");
+    if (selected) return selected;
+  }
+  if (moving && (action === "refill" || action === "reload")) {
+    const position = action === "refill" ? "refillMoving" : "reloadMoving";
+    const selected = direction(clips[position], travel, position, "gait");
+    if (selected) return selected;
+  }
+  if (action === "refill" && !moving) {
+    const selected = direction(clips.refill, aim, "refill", "refill");
+    if (selected) return selected;
+  }
+  if (action === "dark" || action === "pour" || action === "reload" ||
+      (!moving && action in specialClocks)) {
+    const clock = action === "dark" && moving ? "gait" : specialClocks[action as keyof typeof specialClocks];
+    const selected = direction(clips.special?.[action], aim, `special.${action}`, clock);
+    if (selected) return selected;
+  }
+  if (state === "turn") return pair(clips.turn, travel, aim, "turn", "turn");
+  if (state === "stop" && !shooting) {
+    const selected = direction(clips.stop, travel, "stop", "stop", false);
+    if (selected) return selected;
+  }
+  if (state === "start" && !shooting) {
+    const selected = direction(clips.start, travel, "start", "start");
+    if (selected) return selected;
+  }
+  if (moving) {
+    const aimed = shooting && pair(clips.run, travel, aim, "gait", "run");
+    if (aimed) return aimed;
+    const local = !shooting && direction(clips.jog, travel, "jog", "gait", false);
+    if (local) return local;
+    if (!shooting) return pair(clips.run, travel, travel, "gait", "run") ??
+      direction(clips.jog, travel, "jog", "gait") ??
+      pair(clips.run, travel, travel, "gait", "run", true);
+    return pair(clips.run, travel, aim, "gait", "run", true) ??
+      direction(clips.jog, travel, "jog", "gait");
+  }
+  return (shooting ? direction(clips.aim, aim, "aim", "aim") : undefined) ??
+    direction(clips.idle, aim, "idle", "idle");
+}
+
+export function frameIndex(indices: readonly number[], phase: number) {
+  return indices[Math.min(indices.length - 1, Math.floor(Math.max(0, phase) * indices.length))]!;
+}
+
+export function wholeBodyCel(
+  clips: WholeBodyClips, state: Locomotion, travel: Facing, aim: Facing, shooting: boolean,
+  phase: number, action: PoseAction = "none",
+) {
+  const chosen = selectBodyClip(clips, state, travel, aim, shooting, action);
+  if (!chosen) return;
+  const { indices, mirror } = chosen;
+  return { frame: frameIndex(indices, phase), mirror, count: indices.length, indices };
+}
+
 export class SpriteTrigger {
   private until = 0;
+
+  clear() { this.until = 0; }
 
   update(now: number, dt: number, input: boolean | undefined, lastShot: number, interval: number) {
     if (dt > 0 && input) this.until = now + 0.14;
     const shotTail = input === undefined ? interval + 0.09 : 0.14;
     return now < Math.max(this.until, lastShot + shotTail);
   }
-}
-
-// Resolve travel and aim together before mirroring. Mirroring just the aim
-// would also reverse the feet on a backwards-firing cel.
-export function wholeBodyCel(
-  clips: WholeBodyClips,
-  state: Locomotion,
-  travel: Facing,
-  aim: Facing,
-  shooting: boolean,
-  phase: number,
-  action: PoseAction = "none",
-) {
-  const moving = state === "start" || state === "run" || state === "burst_run";
-  let clip: WholeBodyClip | undefined;
-  let mirrored = false;
-  const movingAction = moving && (action === "refill" ? clips.refillMoving : action === "reload" ? clips.reloadMoving : undefined);
-  const authored = state === "surrender" ? clips.special?.surrender : movingAction ||
-    (action === "refill" ? clips.refill : action === "skill" ? clips.skill : clips.special?.[action]);
-  if (authored) {
-    const direction = movingAction || (action === "skill" && moving) ? travel : aim;
-    clip = authored[direction] ?? authored[reflect(direction)];
-    if (!clip) clip = authored.right ?? authored.front ?? authored.back ?? authored.left;
-    mirrored = direction === "left" && !authored.left;
-  } else if (state === "surrender") return;
-  else if (state === "turn") {
-    clip = clips.turn?.[`${travel}:${aim}`];
-    if (!clip) {
-      clip = clips.turn?.[`${reflect(travel)}:${reflect(aim)}`];
-      mirrored = true;
-    }
-  }
-  else if (state === "stop" && !shooting && clips.stop) {
-    clip = clips.stop[travel] ?? clips.stop[reflect(travel)] ?? clips.idle[travel] ?? clips.idle.right;
-    mirrored = travel === "left" && !clips.stop.left;
-  } else if (moving && !shooting) {
-    clip = clips.jog[travel] ?? clips.run[`${travel}:${travel}`];
-    if (!clip) {
-      const reverse = reflect(travel);
-      clip = clips.jog[reverse] ?? clips.run[`${reverse}:${reverse}`];
-      mirrored = true;
-    }
-    if (!clip) {
-      clip = clips.jog.right ?? clips.run["right:right"];
-      mirrored = travel === "left";
-    }
-  } else if (moving || state === "slide") {
-    const entries = state === "slide" ? clips.slide : clips.run;
-    const direction = shooting ? aim : travel;
-    clip = entries[`${travel}:${direction}`];
-    if (!clip) {
-      clip = entries[`${reflect(travel)}:${reflect(direction)}`];
-      mirrored = true;
-    }
-    if (!clip) {
-      // Missing angles keep the same movement clip instead of changing artist,
-      // scale and weapon artwork at an aim boundary.
-      clip = entries[`${travel}:${travel}`] ?? entries[`${travel}:right`];
-      mirrored = false;
-      if (!clip) {
-        const reverse = reflect(travel);
-        clip = entries[`${reverse}:${reverse}`] ?? entries[`${reverse}:right`] ?? entries["right:right"];
-        mirrored = travel === "left";
-      }
-    }
-  } else {
-    const entries = shooting ? clips.aim : clips.idle;
-    clip = entries[aim];
-    if (!clip) {
-      clip = entries[reflect(aim)];
-      mirrored = true;
-    }
-    if (!clip) {
-      clip = entries.right ?? entries.front ?? clips.idle.right;
-      mirrored = aim === "left";
-    }
-  }
-  if (!clip?.frames.length) return;
-  const step = Math.min(clip.frames.length - 1, Math.floor(Math.max(0, phase) * clip.frames.length));
-  return { frame: clip.frames[step]!, mirror: mirrored !== Boolean(clip.mirror), count: clip.frames.length, indices: clip.frames };
 }

@@ -1,0 +1,111 @@
+#hud .match-vitals {
+  --ocean: #052d46;
+  width: clamp(180px, 25vw, 390px);
+  padding: 8px 15px 9px;
+  background: linear-gradient(107deg, #052c46ea, #0a4364ec 65%, #072b45e8);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  clip-path: polygon(4% 0, 100% 0, 96% 100%, 0 100%);
+}
+#hud .match-vitals .wet-label {
+  color: #effbff;
+  font-size: .8rem;
+  letter-spacing: .025em;
+}
+#hud .wet-label i { color: #6cf9ff; }
+#hud #wet-value { color: #fff8e8; font-size: clamp(1.25rem, 3vw, 2.1rem); line-height: .95; }
+#hud .vitals-meter {
+  display: block;
+  height: 11px;
+  background: #031b35;
+  clip-path: polygon(2% 0, 100% 0, 98% 100%, 0 100%);
+  border-block: 1px solid #c0f5ff90;
+}
+#hud .vitals-meter i {
+  display: block;
+  height: 100%;
+  transform: scaleX(var(--fraction, 0));
+  transform-origin: left;
+  transition: transform 110ms linear, background-color 160ms;
+}
+#hud .wet i { background: linear-gradient(#c7ffff, #21e6ff 40%, #1687f7); }
+#hud .wet[data-wet="warning"] i { background: linear-gradient(#fff2b9, #ffc465 60%, #f39165); }
+#hud .wet[data-wet="danger"] i { background: linear-gradient(#ffe2c7, #ff8262 44%, #ef4a73); }
+#hud .momentum-label { margin-top: 5px; color: #f6f7a7; font-size: .7rem; }
+#hud #momentum-value { margin-left: auto; }
+#hud .momentum { height: 7px; border-color: #f4ef89a0; }
+#hud .momentum i {
+  background: repeating-linear-gradient(120deg, #ffffa4 0 13px, #f2ee43 14px 29px);
+}
+#hud .momentum[data-burst="active"] i {
+  animation: hud-burst 240ms ease-out both;
+  background: linear-gradient(90deg, #eeff45, #fffbc0);
+}
+@keyframes hud-burst { from { opacity: .42; } to { opacity: 1; } }
+#hud .match-skill {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0;
+  min-height: 57px;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+#hud .match-skill[hidden] { display: none; }
+#hud .skill-dial {
+  position: relative;
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: clamp(43px, 5vw, 68px);
+  aspect-ratio: 1;
+  padding: 5px;
+  border-radius: 50%;
+  background: conic-gradient(var(--crew-ink, #7df6ff) calc(1turn * var(--fraction, 1)), #24516d 0);
+  outline: 2px solid #102b4d;
+}
+#hud .match-skill .skill-dial img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+#hud .skill-dial i {
+  position: absolute; right: -2px; bottom: -2px; display: grid; place-items: center;
+  width: 21px; height: 21px; border-radius: 50%; color: #09283d; background: var(--crew-ink); font-style: normal;
+}
+#hud .skill-dial strong { position: absolute; color: #fff; font-size: 1.4rem; text-shadow: 0 1px 5px #001020, 0 0 9px #001020; }
+#hud .skill-copy { flex: 0 1 auto; display: grid; gap: 2px; padding: 5px 13px 5px 8px; background: linear-gradient(90deg,#042c48e8,#052e49bf,transparent); text-shadow: 0 1px 3px #051527; }
+#hud .skill-copy strong { color: #fff; font-size: .95rem; }
+#hud .skill-copy span { color: #e2f3f9; }
+#hud .skill-ready .skill-copy span { color: var(--crew-ink); }
+#hud .skill-copy small { color: var(--crew-ink); font-weight: 750; }
+#hud .match-kit {
+  min-width: clamp(130px, 17vw, 280px);
+  display: grid;
+  row-gap: 4px;
+  padding: 8px 11px 8px 48px;
+  background: linear-gradient(90deg, #083953e8 50%, #072a46f2);
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  clip-path: polygon(5% 0,100% 0,100% 100%,0 100%);
+}
+#hud .match-kit #hud-weapon-art { left: 4px; width: 42px; }
+#hud .match-kit .weapon-row { align-items: baseline; gap: 5px; }
+#hud .match-kit .weapon-row b { color: #f1f9fd; font-size: .8rem; }
+#hud #water-count { color: #f4fd8b; font-size: 1.33rem; }
+#hud #water-max { color: #bce8ed; white-space: nowrap; }
+#hud .match-kit .clips { margin: 0; }
+#hud .match-kit .clip-bucket { width: 24px; height: 15px; clip-path: polygon(0 0,100% 0,85% 100%,15% 100%); }
+#hud .scoreboard { max-width: min(620px, 65vw); }
+#hud .scoreboard .timer { color: #fff9df; }
+@media (max-width: 720px) {
+  #hud .match-vitals { width: clamp(128px, 25vw, 190px); padding-inline: 8px; }
+  #hud .match-kit { min-width: 120px; padding-left: 11px; }
+  #hud .match-kit #hud-weapon-art { display: none; }
+  #hud .skill-copy { max-width: 103px; padding-right: 3px; }
+  #hud .skill-copy strong { font-size: .77rem; }
+  #hud .skill-copy span { font-size: .66rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #hud .vitals-meter i { transition: none; animation: none; }
+}

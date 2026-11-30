@@ -56,10 +56,25 @@ export function createLoadingScene(reduced: boolean) {
   const bar = screen.querySelector<HTMLElement>(".loading-water")!;
   const output = screen.querySelector("output")!;
   const complete = new Set<LoadingStep>();
+  const began = new Map<LoadingStep, number>();
+  const started = performance.now();
+  began.set("sound", started);
+  began.set("engine", started);
+  const timeline: { step: LoadingStep; milliseconds: number; completedAt: number }[] = [];
 
   return {
     screen,
+    begin(...items: LoadingStep[]) {
+      const now = performance.now();
+      for (const item of items) began.set(item, now);
+    },
     report(step: LoadingStep, current?: LoadingStep) {
+      if (complete.has(step)) return;
+      const now = performance.now();
+      timeline.push({step, milliseconds: Math.round(now - (began.get(step) ?? started)), completedAt: Math.round(now - started)});
+      if (step === "scene") {
+        performance.measure("SOAKED loading", { start: started, end: now, detail: { stages: timeline, artwork: art.file } });
+      }
       complete.add(step);
       const progress = [...complete].reduce((total, item) => total + loadingSteps[item].weight, 0);
       const waiting = current ?? steps.find((item) => !complete.has(item));

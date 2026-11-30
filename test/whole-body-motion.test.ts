@@ -106,3 +106,51 @@ test("转身播放单次全身过渡，快速反复输入不会重置已播放�
   clock.update(.12, "right", "right", true);
   assert.equal(wholeBodyCel(clips, "turn", clock.from, clock.to, false, clock.elapsed / .165)?.frame, 41);
 });
+
+test("动画片段先确定，再选择对应时钟；滑铲不会借用站立泼水片段", async () => {
+  const { selectBodyClip } = await import("../src/whole-body-motion.ts");
+  const { clipPlayback } = await import("../src/clip-playback.ts");
+  const gear: WholeBodyClips = {
+    ...sample,
+    special: {
+      pour: { right: { frames: [30, 31] } },
+      surrender: { right: { frames: [40, 41, 42] } },
+      return: { right: { frames: [43, 44, 45] } },
+    },
+    pourMoving: { right: { frames: [32, 33] } },
+    pourSlide: { right: { frames: [34, 35] } },
+  };
+  const time = {
+    gait: .77, gaitPeriod: .7, baseAge: 8, elapsed: 3.1,
+    cast: .4, turnAge: .08, entryAge: .2, returnAge: .25, pourAge: .19, slide: .08,
+  };
+  assert.equal(selectBodyClip(gear, "slide", "right", "left", true, "pour")?.name, "pourSlide.right");
+  assert.equal(selectBodyClip(gear, "run", "right", "right", true, "pour")?.name, "pourMoving.right");
+  assert.equal(selectBodyClip(gear, "surrender", "right", "right", true, "pour")?.clock, "surrender");
+  assert.equal(clipPlayback("surrender", time).phase, 1);
+  assert.equal(clipPlayback("pour", time).phase, .5);
+  assert.equal(clipPlayback("gait", time).phase, .77);
+  assert.ok(clipPlayback("refill", time).loop);
+  assert.equal(selectBodyClip(sample, "surrender", "left", "left", true, "shoot"), undefined);
+  assert.equal(selectBodyClip(gear, "run", "right", "left", true, "return")?.clock, "return");
+});
+
+test("循环和倒地时钟在 30、60 和 144Hz 保持时长并达到关键帧", async () => {
+  const { clipPlayback } = await import("../src/clip-playback.ts");
+  const { frameIndex } = await import("../src/whole-body-motion.ts");
+  for (const fps of [30, 60, 144]) {
+    const base = {
+      gait: 0, gaitPeriod: .76, baseAge: 0, elapsed: 0,
+      cast: 0, turnAge: 0, entryAge: 0, returnAge: 0, pourAge: 0, slide: .5,
+    };
+    const idle = new Set<number>();
+    const fall = new Set<number>();
+    for (let i = 0; i <= fps * 2; i++) {
+      const time = { ...base, elapsed: i / fps, baseAge: i / fps };
+      idle.add(frameIndex([0, 1, 2, 3, 4, 5, 6, 7], clipPlayback("idle", time).phase));
+      fall.add(frameIndex([8, 9, 10, 11], clipPlayback("surrender", time).phase));
+    }
+    assert.equal(idle.size, 8);
+    assert.deepEqual([...fall], [8, 9, 10, 11]);
+  }
+});

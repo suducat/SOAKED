@@ -1,7 +1,8 @@
+import { clipPlayback } from "./clip-playback.ts";
 import * as T from "three";
 import { stickerCoverage } from "./sticker-ink.ts";
 import { CREW, RULES, WEAPONS, type CrewId, type Weapon } from "./config.ts";
-import { shadowReady, type Actor } from "./game.ts";
+import { finnSwimming, shadowReady, type Actor } from "./game.ts";
 import {
   actionOf,
   facing,
@@ -9,14 +10,13 @@ import {
   MotionClock,
   TurnClock,
   turnDuration,
-  type Action,
   type Facing,
   type Locomotion,
   type Pixel,
 } from "./comic-motion.ts";
 import { mountComicKit } from "./comic-grip.ts";
 import { ComicWake } from "./comic-wake.ts";
-import { SpriteTrigger, wholeBodyCel } from "./whole-body-motion.ts";
+import { SpriteTrigger, selectBodyClip, frameIndex, type PoseAction, type WholeBodyClips } from "./whole-body-motion.ts";
 import type { CrewReview } from "./crew-review.ts";
 import profiles from "../assets/characters/rendering.json";
 import type { GripFrame } from "./comic-grip.ts";
@@ -120,15 +120,16 @@ const vertexShader = `
   uniform vec2 cellSize;
   uniform vec2 cellOrigin;
   uniform float mirror;
+  uniform vec4 bounds;
   varying vec2 vUv;
   varying vec2 px;
   void main(){
-    vec2 tile=vec2(mix(uv.x,1.-uv.x,mirror),uv.y);
-    px=vec2(tile.x,1.-tile.y)*256.;
+    px=mix(clamp(bounds.xy,0.,256.),clamp(bounds.zw,0.,256.),vec2(uv.x,1.-uv.y));
     vec2 source=px-cellOrigin;
     source.y=cellSize.y-source.y;
     vUv=(source/cellSize+cell)/grid;
-    gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+    vec2 part=vec2(mix(px.x,256.-px.x,mirror),256.-px.y)/256.-.5;
+    gl_Position=projectionMatrix*modelViewMatrix*vec4(part,position.z,1.);
   }
 `;
 const fragmentShader = `
@@ -141,6 +142,9 @@ const fragmentShader = `
   uniform vec4 bounds;
   uniform float veil;
   uniform float rimBoost;
+  uniform float rimEnabled;
+  uniform float sampling;
+  uniform vec2 cell;
   uniform vec2 grid;
   uniform vec2 cellSize;
   varying vec2 vUv;
@@ -149,16 +153,16 @@ const fragmentShader = `
   vec2 sampleDy;
   vec4 cellSample(sampler2D image,vec2 uv){
     vec2 cellPixel=1./(cellSize*grid);
-    vec2 offset=fract(vUv*grid)/grid;
-    vec2 first=vUv-offset+cellPixel*.5;
+    vec2 first=cell/grid+cellPixel*.5;
     return textureGrad(image,clamp(uv,first,first+(cellSize-1.)*cellPixel),sampleDx,sampleDy);
   }
   ${stickerCoverage.replaceAll("texture2D", "cellSample")}
   void main(){
     vec2 footprint=4./(cellSize*grid);
-    sampleDx=clamp(dFdx(vUv),-footprint,footprint);
-    sampleDy=clamp(dFdy(vUv),-footprint,footprint);
-    if (any(lessThan(px,bounds.xy)) || any(greaterThan(px,bounds.zw))) discard;
+    // Prevent coarse mip levels from reading the adjacent drawing. Keep
+    // anisotropic pixel footprint separate from the outline thickness.
+    sampleDx=clamp(dFdx(vUv)*sampling,-footprint,footprint);
+    sampleDy=clamp(dFdy(vUv)*sampling,-footprint,footprint);
     if (veil>.01 && fract(dot(mod(floor(gl_FragCoord.xy),vec2(4.)),vec2(.3125,.1875))) < veil*.78) discard;
     if (palm.z>0.) {
       float inside=min(length((px-palm.xy)/palm.zw),length((px-support.xy)/support.zw));
@@ -166,10 +170,10 @@ const fragmentShader = `
     }
     vec4 tex=cellSample(atlas,vUv);
     if (tex.a < .44) {
-      if (palm.z>0.) discard;
+      if (palm.z>0. || rimEnabled<.5) discard;
       vec2 pixel=1./(cellSize*grid);
-      vec2 edge=clamp(fwidth(vUv)*(1.22+rimBoost*.88),pixel*1.35,pixel*4.5);
-      if(stickerCoverage(atlas,vUv,edge)<.47) discard;
+      vec2 edge=clamp(max(abs(sampleDx),abs(sampleDy))*(.82+rimBoost*.70),pixel*1.1,pixel*3.2);
+      if(stickerCoverage(atlas,vUv,edge)<.50) discard;
       gl_FragColor=vec4(1.,1.,1.,1.);
       #include <colorspace_fragment>
       return;
@@ -187,7 +191,7 @@ type PreviewClip = {
   state: Locomotion;
   travel: Facing;
   aim: Facing;
-  action: Action;
+  action: PoseAction;
   equipment?: Weapon | "hose";
 };
 
@@ -211,6 +215,8 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
         tint: { value: new T.Color(profile.trail) },
         veil: { value: 0 },
         rimBoost: { value: 0 },
+        rimEnabled: { value: 1 },
+        sampling: { value: 0.79 },
         highlight: { value: 0 },
         palm: { value: new T.Vector4() },
         support: { value: new T.Vector4() },
@@ -269,7 +275,8 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
     frame: 0, frames: 0, phase: 0, source: "", clip: [] as readonly number[],
     preview: null as PreviewClip | null,
     previewStep: null as number | null, previewPhase: null as number | null,
-    period: 0, gun: false,
+    period: 0, gun: false, actual: "", name: "", clock: "", fallback: "", interrupted: "", cycle: 0,
+    rim: true, sampling: .79,
   };
   const clock = new MotionClock();
   const spriteTrigger = new SpriteTrigger();
@@ -284,6 +291,21 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
   let previousMatchTime: number | undefined;
   let finnReturn = 0;
   let wasDark = false;
+  let returnAt = -Infinity;
+  let realOut = false;
+  let previousClip = "";
+  let previousBase = "";
+  let cycles = 0;
+  let sampledClock = "";
+  let previousLoop = false;
+  let previousPhase = 0;
+  let chosenFrom: WholeBodyClips | undefined;
+  let chosenBase: Locomotion | undefined;
+  let chosenTravel: Facing | undefined;
+  let chosenAim: Facing | undefined;
+  let chosenAction: PoseAction | undefined;
+  let chosenArmed = false;
+  let chosenClip: ReturnType<typeof selectBodyClip>;
   let bucketAt = -Infinity;
   let lastShot = -Infinity;
   let shot = 0,
@@ -338,11 +360,9 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
     debug: debugPose,
     signal(event: string) {
       if (event === "celebrate") celebrate = 0.72;
-      else if (event === "shadow-return") celebrate = 0.56;
-      else if (event === "finn-water") {
-        evil = 0.32;
-        passive = 0.64;
-      } else if (event === "momentum" || event === "surge") burstPop = 0.38;
+      else if (event === "return" || event === "shadow-return") returnAt = age;
+      else if (event === "finn-water") passive = 0.64;
+      else if (event === "momentum" || event === "surge") burstPop = 0.38;
       else if (event === "shot" || event === "beam" || event === "bucket") {
         shot = 1;
         lastShot = age;
@@ -442,11 +462,17 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
       age += dt;
       celebrate = Math.max(0, celebrate - dt);
       passive = Math.max(0, passive - dt);
-      evil = Math.max(0, evil - dt);
       burstPop = Math.max(0, burstPop - dt);
       shot *= Math.exp(-dt * 16);
 
-      const triggered = spriteTrigger.update(
+      if (a.out && !realOut) {
+        spriteTrigger.clear();
+        lastShot = bucketAt = returnAt = -Infinity;
+        shot = passive = celebrate = burstPop = refill = finnReturn = 0;
+      }
+      if (!a.out && realOut) returnAt = age;
+      realOut = Boolean(a.out);
+      const triggered = !realOut && spriteTrigger.update(
         age, dt, a.weapon === "charge" && a.hose < 0 ? false : trigger,
         lastShot, a.hose >= 0 ? RULES.hoseInterval : WEAPONS[a.weapon].interval,
       );
@@ -506,11 +532,7 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
         actionAt = age;
       }
       const elapsed = age - actionAt;
-      const dark =
-        id === "finn" &&
-        !a.out &&
-        a.skill.frost === 0 &&
-        (a.skill.waterBurstUntil > (matchTime ?? Infinity) || evil > 0);
+      const dark = finnSwimming(a, matchTime ?? 0);
       if (wasDark && !dark && !a.out) finnReturn = 0.32;
       wasDark = dark;
       finnReturn = Math.max(0, finnReturn - dt);
@@ -527,36 +549,50 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
       const equipmentClips = reviewAtlas.equipment?.[equipment];
       const turning = !preview && turn.elapsed < turnDuration && Boolean((equipmentClips ?? reviewAtlas.clips).turn);
       const travel = preview?.travel ?? (turning ? turn.from : sliding ? slideDirection : travelDirection);
-      const transition = clock.base === "stop" && !shooting;
       const entering = entryAge !== undefined && entryAge < 0.82 && !a.out;
-      const pouring = equipment === "bucket" && age - bucketAt < 0.36;
-      const poseAction = preview?.action ?? (entering ? "entrance" :
-        dark && !sliding && action !== "skill" && action !== "refill" ? "dark" :
-        pouring && action !== "skill" ? "pour" : action);
-      const phase = preview && debugPose.previewPhase !== null ? debugPose.previewPhase :
-        turning ? turn.elapsed / turnDuration :
-        clock.base === "surrender" ? Math.min(1, clock.age / 0.38) :
-        entering ? entryAge / 0.82 : action === "skill" ? cast :
-        pouring ? Math.min(1, (age - bucketAt) / 0.36) :
-        action === "refill" ? (moving ? clock.phase : Math.min(1, elapsed / 0.46)) :
-        action === "reload" ? (moving ? clock.phase : Math.min(1, elapsed / RULES.swapTime)) :
-        transition ? Math.min(1, clock.age / 0.13) :
-        sliding ? 1 - a.slide / RULES.slideTime :
-        moving ? clock.phase :
-        (elapsed / (shooting ? 0.34 : 1.38)) % 1;
+      const returning = !a.out && age - returnAt < 0.62;
+      const pouring = equipment === "bucket" && age - bucketAt < 0.38;
+      const poseAction = preview?.action ?? (realOut ? "none" : returning ? "return" :
+        entering ? "entrance" : action === "skill" || action === "victory" ? action :
+        pouring ? "pour" : dark && !sliding && action !== "refill" && action !== "reload" ? "dark" : action);
       const aim = preview?.aim ?? (turning ? turn.to : direction);
-      const base = preview?.state ?? (turning ? "turn" : clock.base);
+      const base = preview?.state ?? (turning && !returning ? "turn" : clock.base);
       const rear = base !== "turn" && aim === "back";
       const armed = preview ? preview.action === "shoot" : aiming;
-      const special = entering || a.out || poseAction === "dark" || action === "skill" || action === "victory";
-      const kitClips = !special ? equipmentClips : undefined;
-      const candidate = (kitClips && wholeBodyCel(kitClips, base, travel, aim, armed, phase, poseAction)) ??
-        wholeBodyCel(reviewAtlas.clips, base, travel, aim, armed, phase, poseAction) ??
-        wholeBodyCel(reviewAtlas.clips, base === "surrender" ? "slide" : "idle", travel, aim, false, base === "surrender" ? 1 : 0);
-      const shownFrame = import.meta.env.DEV && candidate && debugPose.previewStep !== null
-        ? candidate.indices[((debugPose.previewStep % candidate.count) + candidate.count) % candidate.count]!
-        : candidate?.frame;
-      if (!candidate || shownFrame === undefined) return;
+      const identity = base === "surrender" || poseAction === "entrance" ||
+        poseAction === "return" || poseAction === "dark" || poseAction === "skill" || poseAction === "victory";
+      const kitClips = identity ? undefined : equipmentClips;
+      const clips = kitClips ?? reviewAtlas.clips;
+      if (clips !== chosenFrom || base !== chosenBase || travel !== chosenTravel ||
+          aim !== chosenAim || armed !== chosenArmed || poseAction !== chosenAction) {
+        chosenFrom = clips;
+        chosenBase = base;
+        chosenTravel = travel;
+        chosenAim = aim;
+        chosenArmed = armed;
+        chosenAction = poseAction;
+        chosenClip = selectBodyClip(clips, base, travel, aim, armed, poseAction);
+      }
+      const candidate = chosenClip ??
+        (base === "turn" ? selectBodyClip(clips, clock.base, travelDirection, direction, armed) : undefined);
+      // Missing surrender art must never display a moving or firing character.
+      sprite.visible = Boolean(candidate);
+      if (!candidate) {
+        muzzle = undefined;
+        kit.gun.visible = palms.visible = false;
+        return;
+      }
+      const gaitPeriod = RULES.baseSpeed / (Math.max(clock.speed, RULES.baseSpeed * 0.85) * profile.steps * 1.08);
+      const timeline = clipPlayback(candidate.clock, {
+        gait: clock.phase, gaitPeriod, baseAge: clock.age,
+        elapsed: candidate.clock === "idle" || candidate.clock === "darkIdle" ? age : elapsed, cast,
+        turnAge: turn.elapsed, entryAge: entryAge ?? 0, returnAge: age - returnAt,
+        pourAge: age - bucketAt, slide: a.slide,
+      });
+      const phase = preview && debugPose.previewPhase !== null ? debugPose.previewPhase : timeline.phase;
+      const shownFrame = import.meta.env.DEV && preview && debugPose.previewStep !== null
+        ? candidate.indices[((debugPose.previewStep % candidate.indices.length) + candidate.indices.length) % candidate.indices.length]!
+        : frameIndex(candidate.indices, phase);
       muzzle = !a.out && (equipment === "manual" || equipment === "bucket") ? reviewAtlas.muzzles[shownFrame] : undefined;
       flip = candidate.mirror;
       const grip = reviewAtlas.grips?.[shownFrame];
@@ -598,14 +634,29 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
         debugPose.travel = travel;
         debugPose.aim = aim;
         debugPose.frame = shownFrame;
-        debugPose.frames = candidate.count;
+        debugPose.frames = candidate.indices.length;
+        const name = `${kitClips ? equipment : "crew"}/${candidate.name}`;
+        if (name !== previousClip) {
+          debugPose.interrupted = previousClip && !previousLoop && previousPhase < 0.98
+            ? `${previousClip} → ${name} (${previousBase} → ${base}/${poseAction})` : "";
+        }
+        if (candidate.clock !== sampledClock) cycles = 0;
+        else if (timeline.loop && phase < previousPhase) cycles++;
+        sampledClock = candidate.clock;
+        previousClip = name;
+        previousBase = base;
+        previousPhase = phase;
+        previousLoop = timeline.loop;
+        debugPose.name = name;
+        debugPose.actual = clock.base + "/" + action;
+        debugPose.clock = candidate.clock;
+        debugPose.fallback = candidate.fallback || (
+          poseAction === "pour" && candidate.clock !== "pour" ? "missing pour for locomotion" :
+          poseAction === "reload" && !candidate.name.startsWith("reload") && !candidate.name.startsWith("special.reload") ? "missing reload art" : "");
+        debugPose.cycle = cycles;
         debugPose.clip = candidate.indices;
         debugPose.phase = phase;
-        debugPose.period = base === "turn" ? turnDuration :
-          base === "slide" ? RULES.slideTime :
-          base === "run" || base === "start" || base === "burst_run" ?
-            RULES.baseSpeed / (Math.max(clock.speed, RULES.baseSpeed * 0.85) * profile.steps * 1.08) :
-            1.38;
+        debugPose.period = timeline.period;
         debugPose.source = `assets/characters/review/${id}.webp`;
       }
       sprite.quaternion
@@ -636,6 +687,11 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
       }
 
       const uniforms = sprite.material.uniforms;
+      if (import.meta.env.DEV) {
+        uniforms.rimEnabled.value = Number(debugPose.rim);
+        uniforms.sampling.value = debugPose.sampling;
+        palms.material.uniforms.sampling.value = debugPose.sampling;
+      }
       uniforms.veil.value = veil;
       const since = (matchTime ?? age) - a.skill.aliveSince;
       uniforms.rimBoost.value = 1 - T.MathUtils.smoothstep(since, 0.64, 1.1);
@@ -666,7 +722,7 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
         equipment === "hose" ? a.weapon : equipment,
         shot,
         aimSlope - lean,
-        active && !special && equipment !== "hose" && equipment !== "bucket" && !!grip,
+        active && !identity && equipment !== "hose" && equipment !== "bucket" && !!grip,
         pose.pack,
         chargeTilt,
         cursorTarget,
@@ -678,6 +734,12 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
       palms.visible = kit.gun.visible && !rear;
       if (palms.visible) {
         setFrame(palms, shownFrame);
+        palms.material.uniforms.bounds.value.set(
+          Math.min(pose.main[0], pose.support[0]) - 13,
+          Math.min(pose.main[1], pose.support[1]) - 12,
+          Math.max(pose.main[0], pose.support[0]) + 13,
+          Math.max(pose.main[1], pose.support[1]) + 12,
+        );
         palms.position.copy(sprite.position).addScaledVector(normal, 0.078);
         palms.scale.copy(sprite.scale);
         palms.quaternion.copy(sprite.quaternion);
