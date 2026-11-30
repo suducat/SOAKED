@@ -1,0 +1,38 @@
+{
+  "steam": {
+    "size": 3.19,
+    "steps": 1.08,
+    "lean": 0.077,
+    "trail": "#ffae65"
+  },
+  "rush": {
+    "size": 3.02,
+    "steps": 1.26,
+    "lean": 0.11,
+    "trail": "#b5ed57"
+  },
+  "pulse": {
+    "size": 3.13,
+    "steps": 1.11,
+    "lean": 0.088,
+    "trail": "#66dbff"
+  },
+  "finn": {
+    "size": 2.75,
+    "steps": 1.29,
+    "lean": 0.11,
+    "trail": "#a36aff"
+  },
+  "snowball": {
+    "size": 3.38,
+    "steps": 0.94,
+    "lean": 0.081,
+    "trail": "#b7eeff"
+  },
+  "shadow": {
+    "size": 2.91,
+    "steps": 1.52,
+    "lean": 0.13,
+    "trail": "#9667f2"
+  }
+}

@@ -7,6 +7,7 @@ import sockets from "../assets/weapons/grips.json";
 import { equipmentImage } from "./equipment-image.ts";
 
 const textures = new Map<string, T.MeshBasicMaterial>();
+const equipmentPending = new Map<string, Promise<T.Texture>>();
 const plane = new T.PlaneGeometry();
 const loader = new T.TextureLoader();
 const zAxis = new T.Vector3(0, 0, 1);
@@ -15,10 +16,20 @@ const HALF = 0.5;
 export function equipmentInk(id: Weapon | "coat" | "goggles") {
   let mat = textures.get(id);
   if (!mat) {
-    const map = loader.load(equipmentImage(id));
-    map.colorSpace = T.SRGBColorSpace;
+    let map: T.Texture;
+    const ready = new Promise<T.Texture>((resolve, reject) => {
+      map = loader.load(equipmentImage(id), resolve, undefined, reject);
+    });
+    equipmentPending.set(id, ready);
+    void ready.catch(() => {
+      equipmentPending.delete(id);
+      textures.delete(id);
+      mat?.dispose();
+      map.dispose();
+    });
+    map!.colorSpace = T.SRGBColorSpace;
     mat = new T.MeshBasicMaterial({
-      map,
+      map: map!,
       alphaTest: 0.42,
       toneMapped: false,
       side: T.DoubleSide,
@@ -27,6 +38,10 @@ export function equipmentInk(id: Weapon | "coat" | "goggles") {
     textures.set(id, mat);
   }
   return mat;
+}
+export function prepareEquipment(id: Weapon | "coat" | "goggles") {
+  equipmentInk(id);
+  return equipmentPending.get(id)!;
 }
 export type GripFrame = {
   pivot: readonly number[];
@@ -104,22 +119,22 @@ export function mountComicKit(card: T.Group) {
       if (!gun.visible) return;
       anchor(frame.main, flip, sprite.scale, hold);
       anchor(frame.support, flip, sprite.scale, assist);
-      const sign = flip ? -1 : 1;
+      const sign = (flip ? -1 : 1) * (frame.support[0] < frame.main[0] ? -1 : 1);
       // Aiming and holding share this origin. For almost vertical screen angles
       // keep a compact visible side profile, hiding the receiver behind the back.
-      const nominal = T.MathUtils.clamp(angle, -0.48, 0.45);
       dir.subVectors(assist, hold);
       const gripX = spec.support[0] - spec.main[0];
       const aspect = sockets.aspect;
       const gripY = (spec.main[1] - spec.support[1]) * aspect;
       const fit = Math.atan2(dir.y, sign * dir.x) - Math.atan2(gripY, gripX);
-      let a =
-        (frame.carry ? nominal - 0.32 : nominal + T.MathUtils.clamp(fit - nominal, -0.63, 0.63)) +
-        recoil * (key === "bucket" ? -0.64 : 0.047) - lowering * 0.42;
+      // The painted hands define the receiver angle. A small aim correction is
+      // possible inside the supporting palm, without pivoting the toy off it.
+      const resting = frame.carry ? angle - 0.32 : fit;
+      let a = resting + recoil * 0.025 - lowering * 0.045;
       const naturalWidth = dir.length() / Math.hypot(gripX, gripY);
       const width = frame.carry
         ? spec.min * 0.88
-        : T.MathUtils.clamp(naturalWidth, spec.min, spec.max);
+        : T.MathUtils.clamp(naturalWidth, spec.min * 0.55, spec.max);
       const height = width * aspect;
       if (targetWorld && camera && lowering < 0.22) {
         // Intersect the cursor ray with the actual toy plane. Orient the
@@ -141,9 +156,10 @@ export function mountComicKit(card: T.Group) {
           const d = Math.hypot(target.x, target.y);
           if (d > 0.065) {
             const offset = (spec.main[1] - spec.muzzle[1]) * height;
-            a =
-              Math.atan2(target.y, sign * target.x) -
+            const requested = Math.atan2(target.y, sign * target.x) -
               Math.asin(T.MathUtils.clamp(offset / d, -0.85, 0.85));
+            const delta = Math.atan2(Math.sin(requested - resting), Math.cos(requested - resting));
+            a += T.MathUtils.clamp(delta, -0.19, 0.19);
           }
         }
       }

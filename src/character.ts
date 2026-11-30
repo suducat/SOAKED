@@ -151,6 +151,7 @@ export function poseAvatar(
   cursor?: T.Vector3,
   entryAge?: number,
   trigger?: boolean,
+  beam = false,
 ) {
   v.shadow.visible = v.marker.visible = !a.out;
   if (v.comic && camera)
@@ -168,6 +169,7 @@ export function poseAvatar(
       cursor,
       trigger,
       entryAge,
+      beam,
     );
   v.hit = Math.max(0, v.hit - dt * 4);
   v.level.scale.y = 0.012 + (0.52 * a.pack) / RULES.packCapacity;

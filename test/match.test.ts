@@ -130,11 +130,11 @@ test("普通水弹能擦中角色，但超出额外容差的水弹仍落空", ()
   for (const weapon of ["manual", "electric"] as const) {
     const reach = WEAPONS[weapon].reach;
     const pathDistance = 6;
-    const oldRadius = R.hitRadius + shotSize(pathDistance / reach);
+    const oldRadius = 1.1 + shotSize(pathDistance / reach) + R.shotActorPadding;
     const aim = { x: -8 + 0.75 + pathDistance, z: -20 };
     for (const [offset, hit] of [
-      [0.06, true],
-      [0.16, false],
+      [0.08, true],
+      [0.23, false],
     ] as const) {
       const m = new Match(true, () => 0.5, false, "steam", weapon);
       const [player, rival] = m.actors;

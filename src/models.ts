@@ -1,3 +1,4 @@
+import { arenaTexture } from "./arena-textures.ts";
 import { poolRadii } from "./pool.ts";
 import * as T from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
@@ -832,7 +833,6 @@ function exterior(g: T.Object3D) {
     back.rotation.x = 0.68;
   }
 }
-const parkTexture = new T.TextureLoader();
 const parkStickers = new Map<string, T.SpriteMaterial>();
 function parkSticker(
   g: T.Object3D,
@@ -844,8 +844,7 @@ function parkSticker(
 ) {
   let ink = parkStickers.get(url);
   if (!ink) {
-    const map = parkTexture.load(url);
-    map.colorSpace = T.SRGBColorSpace;
+    const map = arenaTexture(url);
     ink = new T.SpriteMaterial({
       map,
       alphaTest: 0.4,

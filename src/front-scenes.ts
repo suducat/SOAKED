@@ -1,6 +1,6 @@
 import { CREW, CREW_IDS, WEAPONS, type CrewId, type Weapon } from "./config.ts";
 import { equipmentImage } from "./equipment-image.ts";
-import { sceneArt, scenePortrait } from "./scene-art.ts";
+import { rosterArt, sceneArt } from "./scene-art.ts";
 import "./front-scenes.css";
 
 const palette: Record<CrewId, [string, string]> = {
@@ -59,7 +59,8 @@ export function loadoutScene(member: CrewId, weapon: Weapon, training: boolean) 
     </header>
     <nav class="front-roster" aria-label="选择成员">
       ${CREW_IDS.map((id) => `<button type="button" data-action="crew-member" data-id="${id}" aria-pressed="${id === member}" style="${memberTheme(id)}">
-        <img src="${scenePortrait(id)}" width="192" height="192" alt=""><span>${CREW[id].name}</span>
+        <span class="front-roster-art"><img src="${rosterArt(id)}" width="176" height="322" alt=""></span>
+        <span class="front-roster-copy"><i aria-hidden="true">${CREW[id].icon}</i><strong>${CREW[id].name}</strong><small>${CREW[id].code}</small></span>
       </button>`).join("")}
     </nav>
     <section class="front-details" aria-label="角色技能" aria-live="polite">${skillDetails(member)}</section>
@@ -74,12 +75,12 @@ export function loadoutScene(member: CrewId, weapon: Weapon, training: boolean) 
   </section>`;
 }
 
-export function switchLoadoutMember(overlay: HTMLElement, id: CrewId) {
+export function switchLoadoutMember(overlay: HTMLElement, id: CrewId, onReady: () => void) {
   const screen = overlay.querySelector<HTMLElement>(".front-loadout");
   if (!screen) return;
   screen.dataset.requestedMember = id;
-  for (const option of screen.querySelectorAll<HTMLButtonElement>("[data-action=crew-member]"))
-    option.setAttribute("aria-pressed", String(option.dataset.id === id));
+  const confirm = screen.querySelector<HTMLButtonElement>("[data-action=crew-confirm]")!;
+  confirm.disabled = true;
 
   const scene = screen.querySelector<HTMLElement>(".front-artwork")!;
   const next = new Image(1672, 941);
@@ -88,21 +89,29 @@ export function switchLoadoutMember(overlay: HTMLElement, id: CrewId) {
   next.className = "front-art";
   next.dataset.scene = id;
   next.src = sceneArt(id);
-  void next.decode().then(() => {
+  const complete = () => {
     if (!screen.isConnected || screen.dataset.requestedMember !== id) return;
-    if (scene.lastElementChild?.getAttribute("data-scene") === id) return;
+    confirm.disabled = false;
+    for (const option of screen.querySelectorAll<HTMLButtonElement>("[data-action=crew-member]"))
+      option.setAttribute("aria-pressed", String(option.dataset.id === id));
     const [accent, light] = palette[id];
     screen.style.setProperty("--crew-accent", accent);
     screen.style.setProperty("--crew-light", light);
     screen.dataset.member = id;
     screen.querySelector(".front-details")!.innerHTML = skillDetails(id);
+    if (scene.lastElementChild?.getAttribute("data-scene") === id) {
+      onReady();
+      return;
+    }
     while (scene.children.length > 1) scene.firstElementChild?.remove();
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
       scene.replaceChildren(next);
+      onReady();
       return;
     }
     const prior = scene.lastElementChild;
     scene.append(next);
+    onReady();
     const reveal = next.animate([{ opacity: 0 }, { opacity: 1 }], {
       duration: 185,
       easing: "ease-out",
@@ -110,5 +119,10 @@ export function switchLoadoutMember(overlay: HTMLElement, id: CrewId) {
     void reveal.finished.then(() => {
       if (scene.lastElementChild === next) prior?.remove();
     }, () => {});
-  }, () => {});
+  };
+  void next.decode().then(complete, () => {
+    if (!screen.isConnected || screen.dataset.requestedMember !== id) return;
+    scene.replaceChildren();
+    complete();
+  });
 }

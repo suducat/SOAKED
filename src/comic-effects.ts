@@ -1,4 +1,5 @@
 import * as T from "three";
+import { arenaTexture } from "./arena-textures.ts";
 import { stickerMaterial } from "./sticker-ink.ts";
 import { CREW, RULES, type CrewId } from "./config.ts";
 import { WaterFlipbook } from "./water-flipbook.ts";
@@ -52,13 +53,8 @@ export class ComicEffects {
 
   constructor(scene: T.Scene) {
     this.water = new WaterFlipbook(scene);
-    const loader = new T.TextureLoader();
-    for (const key of names) {
-      loader.load(urls[`../assets/effects/${key}.webp`], (tex) => {
-        tex.colorSpace = T.SRGBColorSpace;
-        this.textures.set(key, tex);
-      });
-    }
+    for (const key of names)
+      this.textures.set(key, arenaTexture(urls[`../assets/effects/${key}.webp`]));
     this.images = Array.from({ length: 28 }, () => {
       const mesh = new T.Mesh(
         shape,

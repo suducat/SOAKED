@@ -1,15 +1,14 @@
 import * as T from "three";
+import { arenaTexture } from "./arena-textures.ts";
 import { stickerCoverage } from "./sticker-ink.ts";
 import atlasUrl from "../assets/effects/water-flipbook.webp?url";
 import bucketUrl from "../assets/effects/bucket-flipbook.webp?url";
 
-const texture = new T.TextureLoader();
 let atlas: T.Texture | undefined;
 let bucketAtlas: T.Texture | undefined;
 
 function loadAtlas(url: string) {
-  const result = texture.load(url);
-  result.colorSpace = T.SRGBColorSpace;
+  const result = arenaTexture(url);
   result.minFilter = T.LinearFilter;
   result.generateMipmaps = false;
   return result;

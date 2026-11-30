@@ -1,5 +1,8 @@
 import { avatar, poseAvatar, type Avatar } from "./character.ts";
-import { warmComic } from "./comic-actor.ts";
+import { prepareComic } from "./comic-actor.ts";
+import { prepareArenaTextures } from "./arena-textures.ts";
+import type { LoadingStep } from "./loading-scene.ts";
+import { prepareEquipment } from "./comic-grip.ts";
 import { ComicEffects } from "./comic-effects.ts";
 import * as T from "three";
 import { Effects } from "./effects.ts";
@@ -23,6 +26,26 @@ type Spark = {
 };
 const clamp = (v: number, min: number, max: number) =>
   Math.max(min, Math.min(max, v));
+const softwareAdapter = /swiftshader|llvmpipe|software rasterizer/i;
+
+function adapterName(context: WebGLRenderingContext | WebGL2RenderingContext) {
+  const info = context.getExtension("WEBGL_debug_renderer_info");
+  return info ? String(context.getParameter(info.UNMASKED_RENDERER_WEBGL)) : "";
+}
+
+function hardwareAntialias() {
+  const probe = document.createElement("canvas");
+  probe.width = probe.height = 1;
+  const context = probe.getContext("webgl2", { powerPreference: "high-performance" });
+  if (!context) return false;
+  const name = adapterName(context);
+  context.getExtension("WEBGL_lose_context")?.loseContext();
+  return name !== "" && !softwareAdapter.test(name);
+}
+
+export async function preloadMatchArt(crews: readonly (keyof typeof CREW)[]) {
+  await Promise.all(crews.map(prepareComic));
+}
 const CAMERA_SHAKE_SCALE = 0.5;
 const DROPLET_GEOMETRY = new T.SphereGeometry(1, 6, 4);
 const soapEdge = new T.RingGeometry(R.soapRadius - 0.05, R.soapRadius, 40);
@@ -116,8 +139,10 @@ export class View {
   private readonly nozzlePoint = new T.Vector3();
   private readonly nozzles = new Map<number, Event>();
   private readonly activeNozzles: (T.Vector3 | undefined)[] = [];
+  private readonly beamOwners = new Set<number>();
   private readonly muzzleCache = new Map<number, T.Vector3>();
   private readonly actorBounds = new T.Sphere(new T.Vector3(), 2.1);
+  private hitRings?: T.Group;
   private readonly zoneBounds = new T.Sphere(new T.Vector3(), 5);
   private resolution: number;
   private scaleLimit: number;
@@ -141,15 +166,10 @@ export class View {
     this.markers = markers;
     this.renderer = new T.WebGLRenderer({
       canvas,
-      antialias: false,
+      antialias: hardwareAntialias(),
       powerPreference: "high-performance",
     });
-    const gl = this.renderer.getContext();
-    const rendererInfo = gl.getExtension("WEBGL_debug_renderer_info");
-    const gpu = rendererInfo
-      ? String(gl.getParameter(rendererInfo.UNMASKED_RENDERER_WEBGL))
-      : "";
-    this.software = /swiftshader|llvmpipe|software rasterizer/i.test(gpu);
+    this.software = softwareAdapter.test(adapterName(this.renderer.getContext()));
     this.constrained = this.software;
     this.scaleLimit = this.software ? 0.68 : 1;
     this.resolution = this.scaleLimit;
@@ -354,13 +374,13 @@ export class View {
     this.frameMean += (elapsed - this.frameMean) * (1 - Math.exp(-elapsed * 3));
     if (this.frameMean > 0.022) this.goodFramesSince = now;
     if (now < this.qualityAt) return;
-    this.qualityAt = now + 450;
+    this.qualityAt = now + 620;
     if (!this.software && this.frameMean > 0.024 && !this.constrained) {
       // Lower work that isn't visible before lowering canvas sharpness.
       this.constrained = true;
       return;
     }
-    const recover = this.frameMean < 0.019 && now - this.goodFramesSince > 2800;
+    const recover = this.frameMean < 0.019 && now - this.goodFramesSince > 3600;
     const change =
       this.frameMean > 0.041
         ? -0.105
@@ -398,11 +418,55 @@ export class View {
       this.needsRender = true;
     });
   }
-  async warmMatch(match: Match) {
+  async warmMatch(match: Match, report: (step: LoadingStep) => void) {
     const crews = new Set(match.actors.map((actor) => actor.crew ?? "rush"));
-    await Promise.all(Array.from(crews, (id) => new Promise<void>((resolve) => {
-      warmComic(id, resolve, resolve);
-    })));
+    const ready = async <T>(step: LoadingStep, task: Promise<T>) => {
+      const result = await task;
+      report(step);
+      return result;
+    };
+    const [atlases, gear, effects] = await Promise.all([
+      ready("crew", Promise.all(Array.from(crews, prepareComic))),
+      ready("equipment", Promise.all((["manual", "electric", "charge", "bucket", "goggles", "coat"] as const).map(prepareEquipment))),
+      ready("effects", prepareArenaTextures()),
+    ]);
+    for (const atlas of atlases) {
+      const limit = this.renderer.capabilities.maxTextureSize;
+      const image = atlas.image as HTMLImageElement;
+      if (Math.max(image.width, image.height) > limit)
+        throw new Error("角色图集超过当前设备支持的纹理尺寸");
+      this.renderer.initTexture(atlas);
+    }
+    for (const texture of [...gear, ...effects]) this.renderer.initTexture(texture);
+    report("gpu");
+  }
+  get animationDebug() {
+    return import.meta.env.DEV ? this.avatars[0]?.comic?.debug : undefined;
+  }
+  debugScreen() {
+    if (!import.meta.env.DEV || !this.avatars[0]) return;
+    const { x, z } = this.avatars[0].root.position;
+    return this.aimScreen({ x, z });
+  }
+  debugHitRange(enabled: boolean) {
+    if (!import.meta.env.DEV) return;
+    if (!this.hitRings) {
+      if (!enabled) return;
+      const rings = new T.Group();
+      for (const [radius, color] of [[1.1, 0xffde60], [R.hitRadius, 0x50ffff]]) {
+        const vertices = Array.from({ length: 48 }, (_, i) => {
+          const angle = (i * Math.PI) / 24;
+          return new T.Vector3(Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
+        });
+        const line = new T.LineLoop(new T.BufferGeometry().setFromPoints(vertices),
+          new T.LineBasicMaterial({ color, depthTest: false, toneMapped: false }));
+        line.renderOrder = 50;
+        rings.add(line);
+      }
+      this.scene.add(rings);
+      this.hitRings = rings;
+    }
+    this.hitRings.visible = enabled;
   }
   attach(match: Match) {
     this.clearAvatars();
@@ -429,6 +493,7 @@ export class View {
     this.needsRender = true;
   }
   leaveMatch() {
+    this.debugHitRange(false);
     this.clearAvatars();
     this.avatars = [];
     this.markers.replaceChildren();
@@ -786,6 +851,11 @@ export class View {
       this.constrained && this.quality !== "high",
     );
     const p = match?.player;
+    this.beamOwners.clear();
+    if (match) for (const beam of match.beams) this.beamOwners.add(beam.owner);
+    if (import.meta.env.DEV && this.hitRings?.visible && p) {
+      this.hitRings.position.set(p.x, 0.22, p.z);
+    }
     for (const canopy of this.occluders) {
       const m = canopy.material as T.MeshStandardMaterial,
         at = canopy.userData.occluder as Point;
@@ -842,6 +912,7 @@ export class View {
           ? R.matchCountdown - match.countdown
           : undefined,
         i === 0 ? trigger : undefined,
+        this.beamOwners.has(a.id),
       );
       if (visible && !paused && !a.out && this.effects > 0) {
         if (
@@ -1088,7 +1159,7 @@ export class View {
     for (const actor of match?.actors ?? []) {
       if (
         !this.avatars[actor.id]?.root.visible ||
-        (!actor.shot && !match?.beams.some((beam) => beam.owner === actor.id))
+        (!actor.shot && !this.beamOwners.has(actor.id))
       )
         continue;
       let cached = this.muzzleCache.get(actor.id);

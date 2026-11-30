@@ -61,32 +61,26 @@ test("商店/暂停不推进动画，长短帧按位移得到相同步点", () =
   assert.ok(Math.abs(run(30) - run(120)) < 0.05);
 });
 
-test("爆发跑遇到低帧率和长短帧交替时，交叉帧仍按顺序上屏", () => {
-  const input = { ...options, stride: 10.2, steps: 1.26 * 1.32, burst: true };
-  for (const intervals of [
-    [1 / 60],
-    [1 / 20],
-    [1 / 12],
-    [1 / 8],
-    [1 / 60, 1 / 12, 1 / 30],
-  ]) {
+test("30、60、144Hz 都能遍历 12 个跑步姿态，长帧不会拖慢步态", () => {
+  const input = { ...options, stride: 10.2, steps: 1.26, burst: true };
+  const distance = 10.7;
+  const phases = [30, 60, 144].map((hz) => {
     const clock = new MotionClock();
     clock.update(input);
-    let x = 0;
-    let previous = 0;
     const shown = new Set<number>();
-    for (let i = 0; i < 60; i++) {
-      const dt = intervals[i % intervals.length];
-      x += 20.9 * dt;
-      clock.update({ ...input, x, dt: Math.min(0.1, dt) });
-      const frame = Math.floor(clock.phase * input.frames);
-      const change = (frame - previous + input.frames) % input.frames;
-      assert.ok(change <= 1, `dt=${dt}: ${previous} → ${frame}`);
-      shown.add(frame);
-      previous = frame;
+    for (let i = 1; i <= hz * 2; i++) {
+      clock.update({ ...input, x: distance * i / hz, dt: 1 / hz });
+      if (clock.base === "burst_run") shown.add(Math.floor(clock.phase * 12));
     }
-    assert.equal(shown.size, input.frames);
-  }
+    assert.equal(shown.size, 12);
+    return clock.phase;
+  });
+  assert.ok(Math.max(...phases) - Math.min(...phases) < 1e-9);
+
+  const fast = new MotionClock();
+  fast.update(input);
+  fast.update({ ...input, x: 1.9, dt: 0.1 });
+  assert.ok(Math.abs(fast.phase - (1.9 / input.stride) * input.steps) < 1e-9);
 });
 
 test("顶速移动会推进跑步，传送距离不会推进步点", () => {

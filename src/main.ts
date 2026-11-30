@@ -1,4 +1,5 @@
-import { crewImage as crewPortrait } from "./comic-assets.ts";
+import { createLoadingScene, type LoadingStep } from "./loading-scene.ts";
+import { scenePortrait as crewPortrait } from "./scene-art.ts";
 import { equipmentImage } from "./equipment-image.ts";
 import "./style.css";
 import {
@@ -208,6 +209,7 @@ function clearInput() {
 }
 let celebrationUntil = 0;
 function go(next: typeof mode) {
+  if (mode === "loading" && next !== "loading") loading = undefined;
   celebrationUntil = next === "result" ? performance.now() + 2200 : 0;
   clearInput();
   if (next !== "play") document.body.style.removeProperty("--frost");
@@ -225,6 +227,7 @@ function go(next: typeof mode) {
     (mode === "settings" && !match);
   reticle.hidden = mode !== "play";
   paintOverlay();
+  if (import.meta.env.DEV) animationInspector?.update();
   if (match && !hud.hidden) paintHUD();
   if (match) scheduleFrame();
 }
@@ -233,38 +236,54 @@ function mainMenu() {
   match = null;
   go("menu");
 }
-let loadError = "";
+let loading: ReturnType<typeof createLoadingScene> | undefined;
 async function start(training: boolean) {
+  const sequence = createLoadingScene(!settings.dynamic || matchMedia("(prefers-reduced-motion: reduce)").matches);
+  loading = sequence;
   sound.init();
-  loadError = "";
   go("loading");
+  const active = () => loading === sequence && mode === "loading";
+  const report = (step: LoadingStep) => { if (active()) sequence.report(step); };
+  report("sound");
   const nextMatch = new Match(training, Math.random, true, selected, selectedWeapon);
+  let timer = 0;
   try {
-    // Let the loading message paint before constructing the arena.
-    const [{ View }] = await Promise.all([
-      loadViewModule(),
-      new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      ),
+    const prepare = async () => {
+      // Yield a paint before synchronous scene construction on a cold entry.
+      const [{ View }] = await Promise.all([
+        loadViewModule(),
+        new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+      ]);
+      if (!active()) return;
+      sequence.report("engine", "map");
+      if (!view) {
+        view = new View(canvas, get("world"));
+        syncSettings();
+      }
+      sequence.report("map", "crew");
+      await view.warmMatch(nextMatch, report);
+      if (active()) view.attach(nextMatch);
+    };
+    await Promise.race([
+      prepare(),
+      new Promise<never>((_, reject) => {
+        timer = window.setTimeout(() => reject(new Error("竞技场资源加载超时。")), 30000);
+      }),
     ]);
-    if (mode !== "loading") return;
-    if (!view) {
-      view = new View(canvas, get("world"));
-      syncSettings();
-    }
-    await view.warmMatch(nextMatch);
-    if (mode !== "loading") return;
+    if (!active()) return;
   } catch (error) {
-    if (mode !== "loading") return;
+    if (!active()) return;
     console.error(error);
-    loadError = "竞技场加载失败。请检查网络或浏览器的 WebGL 支持。";
-    paintOverlay();
+    sequence.fail(error instanceof Error ? error.message : "竞技场加载失败，请重试。");
+    loading = undefined;
     return;
+  } finally {
+    clearTimeout(timer);
   }
   match = nextMatch;
   if (!training) match.countdown = R.matchCountdown;
   if (training) match.player.coins = 999;
-  view.attach(match);
+  sequence.report("scene");
   hud.replaceChildren();
   mapAt = boardAt = 0;
   clipKey = "";
@@ -282,6 +301,7 @@ async function start(training: boolean) {
         : "训练场 · 右键技能 / V 换成员 / B 试装备"
       : "第 1 轮 · 向对方水箱注水",
   );
+  sequence.leave();
   go(training ? "play" : "countdown");
 }
 function selectMember(training: boolean) {
@@ -295,6 +315,17 @@ function selectMember(training: boolean) {
   }
   document.startViewTransition(() => go("crew"));
 }
+
+function preloadLoadout() {
+  const portrait = overlay.querySelector<HTMLImageElement>(".front-loadout .front-art");
+  const initial = selected;
+  void portrait?.decode().then(async () => {
+    if (mode !== "crew" || !portrait.isConnected || selected !== initial) return;
+    const reserve = CREW_IDS[(CREW_IDS.indexOf(initial) + 1) % CREW_IDS.length];
+    const { preloadMatchArt } = await loadViewModule();
+    if (mode === "crew") await preloadMatchArt(selectionTraining ? [initial, reserve] : CREW_IDS);
+  }).catch(() => {});
+}
 function announce(text: string, seconds = 1.7) {
   notice = text;
   noticeUntil = performance.now() + seconds * 1000;
@@ -305,9 +336,7 @@ function paintOverlay() {
     return;
   }
   if (mode === "loading") {
-    overlay.innerHTML = loadError
-      ? `<section class="dialog"><h1>暂时无法进入</h1><p>${loadError}</p>${btn("重试", "crew-confirm", "primary")}${btn("返回", "crew-back", "plain")}</section>`
-      : '<section class="dialog" role="status"><h1>正在加载竞技场…</h1></section>';
+    if (loading) overlay.replaceChildren(loading.screen);
     return;
   }
   if (mode === "countdown") {
@@ -320,6 +349,7 @@ function paintOverlay() {
   }
   if (mode === "crew") {
     overlay.innerHTML = loadoutScene(selected, selectedWeapon, selectionTraining);
+    preloadLoadout();
     return;
   }
   if (mode === "shop") {
@@ -344,8 +374,8 @@ function paintOverlay() {
       <p>向对方水箱注水。浅水只为手动及蓄力水枪的备用弹夹缓慢蓄水；其他容器请到水源按 R。</p>
       ${Object.entries(WEAPONS)
         .map(
-          ([_, w]) =>
-            `<div class="guide-row"><b style="--accent:#${w.color.toString(16)}">${w.name}</b><span>${w.role} · ${w.clips} × ${w.capacity} 水量</span></div>`,
+          ([id, w]) =>
+            `<div class="guide-row guide-weapon"><img src="${equipmentImage(id as Weapon)}" alt=""><b style="--accent:#${w.color.toString(16)}">${w.name}</b><span>${w.role} · ${w.clips} × ${w.capacity} 水量</span></div>`,
         )
         .join("")}
       ${[...Object.values(GEAR), ...Object.values(GADGETS)]
@@ -387,7 +417,7 @@ function paintOverlay() {
     s = a.stats,
     won = match.winner === 0;
   overlay.innerHTML = `<section class="dialog result"><div class="edition">水箱大战 · 对局结束</div>
-    ${a.crew ? `<img class="result-portrait" src="${crewPortrait(a.crew, won ? "victory" : "portrait")}" alt="">` : ""}
+    ${a.crew ? `<img class="result-portrait" src="${crewPortrait(a.crew)}" alt="">` : ""}
     <h1>${match.winner === "draw" ? "平局" : won ? "碧浪胜利！" : "珊瑚胜利！"}</h1>
     <div class="final-score"><span>${scoreText(match.scores[0])}</span><i>:</i><span>${scoreText(match.scores[1])}</span></div>
     <div class="stats">${[
@@ -544,7 +574,7 @@ function paintHUD() {
     const issue = match.skillProblem(a);
     skillHud.classList.toggle("skill-ready", !issue);
     const portrait = get<HTMLImageElement>("crew-hud-portrait");
-    const url = crewPortrait(a.crew!, "head");
+    const url = crewPortrait(a.crew!);
     if (portrait.getAttribute("src") !== url) portrait.src = url;
     write("crew-hud-icon", c.icon);
     write("crew-hud-name", c.name + " · " + c.active);
@@ -899,7 +929,7 @@ overlay.addEventListener("click", (e) => {
     case "crew-member":
       if (selected !== b.dataset.id) {
         selected = b.dataset.id as CrewId;
-        switchLoadoutMember(overlay, selected);
+        switchLoadoutMember(overlay, selected, preloadLoadout);
       }
       break;
     case "crew-weapon":
@@ -1341,7 +1371,29 @@ const tick = (now: number) => {
       aimPoint,
       mode === "play" && (fire || touchFiring),
     );
+    if (import.meta.env.DEV) animationInspector?.update();
     lastPaint = now;
   }
 };
+let animationInspector: ReturnType<typeof import("./animation-inspector.ts")["inspectAnimation"]> | undefined;
+if (import.meta.env.DEV && new URLSearchParams(location.search).has("animation")) {
+  void import("./animation-inspector.ts").then(({ inspectAnimation }) => {
+    animationInspector = inspectAnimation(
+      () => match?.training && mode === "play" ? view?.animationDebug : undefined,
+      () => {
+        if (!match?.training) return;
+        const { x, z, hose, out, wet } = match.player;
+        return { x, z, hose, out, wet };
+      },
+      (id) => {
+        if (!match?.training || mode !== "play") return;
+        match.selectCrew(id);
+        view?.replacePlayer(match);
+      },
+      (enabled) => view?.debugHitRange(enabled),
+      () => view?.debugScreen(),
+    );
+    animationInspector.update();
+  });
+}
 mainMenu();

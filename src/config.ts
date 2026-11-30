@@ -129,7 +129,7 @@ export const RULES = {
   poolWetLimit: 50,
   shallowFactor: 0.87,
   bodyRadius: 0.63,
-  hitRadius: 1.1,
+  hitRadius: 1.265,
   hitSlow: 0.83,
   hitSlowTime: 0.26,
   dryRadius: 2.35,

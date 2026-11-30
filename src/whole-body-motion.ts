@@ -1,7 +1,7 @@
 import type { Action, Facing, Locomotion } from "./comic-motion.ts";
 
 type DirectionKey = `${Facing}:${Facing}`;
-type PoseAction = Action | "dark" | "entrance";
+type PoseAction = Action | "dark" | "entrance" | "pour";
 
 export type WholeBodyClip = {
   frames: readonly number[];
@@ -14,9 +14,11 @@ export type WholeBodyClips = {
   jog: Partial<Record<Facing, WholeBodyClip>>;
   run: Partial<Record<DirectionKey, WholeBodyClip>>;
   slide: Partial<Record<DirectionKey, WholeBodyClip>>;
+  turn?: Partial<Record<DirectionKey, WholeBodyClip>>;
   stop?: Partial<Record<Facing, WholeBodyClip>>;
   refill?: Partial<Record<Facing, WholeBodyClip>>;
   refillMoving?: Partial<Record<Facing, WholeBodyClip>>;
+  reloadMoving?: Partial<Record<Facing, WholeBodyClip>>;
   skill?: Partial<Record<Facing, WholeBodyClip>>;
   special?: Partial<Record<PoseAction | "surrender", Partial<Record<Facing, WholeBodyClip>>>>;
 };
@@ -50,15 +52,22 @@ export function wholeBodyCel(
   const moving = state === "start" || state === "run" || state === "burst_run";
   let clip: WholeBodyClip | undefined;
   let mirrored = false;
-  const movingRefill = moving && action === "refill" && clips.refillMoving;
-  const authored = state === "surrender" ? clips.special?.surrender : movingRefill ||
+  const movingAction = moving && (action === "refill" ? clips.refillMoving : action === "reload" ? clips.reloadMoving : undefined);
+  const authored = state === "surrender" ? clips.special?.surrender : movingAction ||
     (action === "refill" ? clips.refill : action === "skill" ? clips.skill : clips.special?.[action]);
   if (authored) {
-    const direction = movingRefill || (action === "skill" && moving) ? travel : aim;
+    const direction = movingAction || (action === "skill" && moving) ? travel : aim;
     clip = authored[direction] ?? authored[reflect(direction)];
     if (!clip) clip = authored.right ?? authored.front ?? authored.back ?? authored.left;
     mirrored = direction === "left" && !authored.left;
   } else if (state === "surrender") return;
+  else if (state === "turn") {
+    clip = clips.turn?.[`${travel}:${aim}`];
+    if (!clip) {
+      clip = clips.turn?.[`${reflect(travel)}:${reflect(aim)}`];
+      mirrored = true;
+    }
+  }
   else if (state === "stop" && !shooting && clips.stop) {
     clip = clips.stop[travel] ?? clips.stop[reflect(travel)] ?? clips.idle[travel] ?? clips.idle.right;
     mirrored = travel === "left" && !clips.stop.left;
@@ -106,5 +115,5 @@ export function wholeBodyCel(
   }
   if (!clip?.frames.length) return;
   const step = Math.min(clip.frames.length - 1, Math.floor(Math.max(0, phase) * clip.frames.length));
-  return { frame: clip.frames[step]!, mirror: mirrored !== Boolean(clip.mirror), count: clip.frames.length };
+  return { frame: clip.frames[step]!, mirror: mirrored !== Boolean(clip.mirror), count: clip.frames.length, indices: clip.frames };
 }

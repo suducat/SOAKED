@@ -20,7 +20,7 @@ export const FRAME = {
 } as const;
 
 export type Locomotion =
-  "idle" | "start" | "run" | "stop" | "burst_run" | "slide" | "surrender";
+  "idle" | "start" | "run" | "stop" | "turn" | "burst_run" | "slide" | "surrender";
 export type Action =
   | "none"
   | "shoot"
@@ -32,6 +32,33 @@ export type Action =
   | "hit"
   | "victory";
 export type Facing = "front" | "right" | "back" | "left";
+export const turnDuration = 0.165;
+
+export class TurnClock {
+  from: Facing = "front";
+  to: Facing = "front";
+  elapsed = turnDuration;
+  private lock = 0;
+
+  update(dt: number, from: Facing, to: Facing, allowed: boolean) {
+    if (dt <= 0) return;
+    this.lock = Math.max(0, this.lock - dt);
+    if (!allowed) {
+      this.elapsed = turnDuration;
+      return;
+    }
+    const reversal = (from === "left" && to === "right") || (from === "right" && to === "left");
+    if (reversal && this.lock === 0 && this.elapsed === turnDuration) {
+      this.from = from;
+      this.to = to;
+      this.elapsed = 0;
+      this.lock = turnDuration + 0.075;
+      return;
+    }
+    // Slow paints may omit one drawing, but keep the central twist visible.
+    this.elapsed = Math.min(turnDuration, this.elapsed + Math.min(dt, 0.075));
+  }
+}
 
 export function facing(x: number, y: number, previous: Facing): Facing {
   const side = previous === "left" || previous === "right";
@@ -49,7 +76,6 @@ type LocomotionInput = {
   burst: boolean;
   steps: number;
   stride: number;
-  frames: number;
   speedLimit: number;
   enabled: boolean;
 };
@@ -110,10 +136,9 @@ export class MotionClock {
           : burst
             ? "burst_run"
             : "run";
-      // Use the displayed clip's frame count. Fixed 12-frame stepping made
-      // short cycles disproportionately slow at high speed or low repaint rates.
-      const advance = (travel / input.stride) * input.steps;
-      this.phase = (this.phase + Math.min(advance, 0.999 / input.frames)) % 1;
+      // Sample actual travel. Long repaints can skip a cel without slowing or
+      // resetting the movement cycle when the selected clip changes.
+      this.phase = (this.phase + (travel / input.stride) * input.steps) % 1;
     } else {
       next =
         this.base === "run" ||
