@@ -156,3 +156,27 @@ test("循环和倒地时钟在 30、60 和 144Hz 保持时长并达到关键帧"
     assert.deepEqual([...fall], [8, 9, 10, 11]);
   }
 });
+
+test("滑铲六个有效姿势在 30、60、144 Hz 都能按序播放，结束仍可继续持枪", async () => {
+  const { selectBodyClip, frameIndex } = await import("../src/whole-body-motion.ts");
+  const clips: WholeBodyClips = {
+    ...sample,
+    slide: { "right:right": { frames: [1, 2, 3, 4, 5, 6] } },
+    slideAim: { "right:left": { frames: [11, 12, 13, 14, 15, 16] } },
+    slideAimExit: { "right:left": { frames: [15, 16] } },
+    slideExit: { right: { frames: [5, 6] } },
+    pourSlideAim: { "right:left": { frames: [21, 22, 23, 24, 25, 26] } },
+  };
+  const spray = selectBodyClip(clips, "slide", "right", "left", true, "shoot")!;
+  assert.equal(spray.name, "slideAim.right:left");
+  assert.equal(spray.mirror, false);
+  assert.equal(selectBodyClip(clips, "slide", "left", "right", true, "shoot")?.mirror, true);
+  for (const hz of [30, 60, 144]) {
+    const rendered = new Set<number>();
+    for (let t = 0; t < 0.46; t += 1 / hz) rendered.add(frameIndex(spray.indices, t / .46, spray.clock));
+    assert.deepEqual([...rendered], spray.indices);
+  }
+  assert.equal(selectBodyClip(clips, "slide_exit", "right", "left", true, "shoot")?.clock, "slideExit");
+  assert.equal(selectBodyClip(clips, "slide", "right", "left", true, "pour")?.name, "pourSlideAim.right:left");
+  assert.equal(selectBodyClip(clips, "surrender", "right", "left", true, "shoot"), undefined);
+});

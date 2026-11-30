@@ -177,6 +177,15 @@ body[data-mode="menu"] #overlay:not([hidden]):has(.front-lobby) {
     linear-gradient(0deg, #071b36f5 0%, #071b369c 8%, transparent 23%),
     linear-gradient(180deg, #071b368c, transparent 15%);
 }
+@media (min-width: 721px) {
+  .front-loadout[data-member="overclock"]::before {
+    background:
+      radial-gradient(ellipse min(35vw, 540px) min(40vh, 330px) at 100% calc(100% - 25vh), #20150fec, #1b1714b8 55%, transparent),
+      linear-gradient(90deg, #1b1919b8, transparent 24%),
+      linear-gradient(0deg, #17120eea, #21160c73 9%, transparent 23%),
+      linear-gradient(180deg, #1815148c, transparent 15%);
+  }
+}
 .front-header {
   display: flex;
   align-items: center;

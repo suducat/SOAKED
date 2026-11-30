@@ -14,6 +14,7 @@ const palette: Record<CrewId, [string, string]> = {
 };
 
 const logo = '<span class="front-logo" aria-label="SOAKED!">SOAKED<span>!</span></span>';
+const selectionArt = new Map<CrewId, { image: HTMLImageElement; ready: Promise<void> }>();
 const artwork = (id: "lobby" | CrewId) =>
   `<img class="front-art" data-scene="${id}" src="${sceneArt(id)}" alt="" width="1672" height="941" draggable="false">`;
 
@@ -84,12 +85,23 @@ export function switchLoadoutMember(overlay: HTMLElement, id: CrewId, onReady: (
   confirm.disabled = true;
 
   const scene = screen.querySelector<HTMLElement>(".front-artwork")!;
-  const next = new Image(1672, 941);
-  next.alt = "";
-  next.draggable = false;
-  next.className = "front-art";
-  next.dataset.scene = id;
-  next.src = sceneArt(id);
+  if (scene.lastElementChild?.getAttribute("data-scene") === id) {
+    confirm.disabled = false;
+    return;
+  }
+  let art = selectionArt.get(id);
+  if (!art) {
+    const image = new Image(1672, 941);
+    image.alt = "";
+    image.draggable = false;
+    image.className = "front-art";
+    image.dataset.scene = id;
+    image.src = sceneArt(id);
+    const ready = image.decode();
+    art = { image, ready };
+    selectionArt.set(id, art);
+  }
+  const { image: next, ready } = art;
   const complete = () => {
     if (!screen.isConnected || screen.dataset.requestedMember !== id) return;
     confirm.disabled = false;
@@ -104,7 +116,11 @@ export function switchLoadoutMember(overlay: HTMLElement, id: CrewId, onReady: (
       onReady();
       return;
     }
-    while (scene.children.length > 1) scene.firstElementChild?.remove();
+    while (scene.children.length > 1) {
+      // A quick A → B → A may already have this exact element in the DOM.
+      const oldest = scene.firstElementChild!;
+      oldest.remove();
+    }
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
       scene.replaceChildren(next);
       onReady();
@@ -121,9 +137,10 @@ export function switchLoadoutMember(overlay: HTMLElement, id: CrewId, onReady: (
       if (scene.lastElementChild === next) prior?.remove();
     }, () => {});
   };
-  void next.decode().then(complete, () => {
+  void ready.then(complete, () => {
     if (!screen.isConnected || screen.dataset.requestedMember !== id) return;
-    scene.replaceChildren();
-    complete();
+    selectionArt.delete(id);
+    screen.dataset.requestedMember = screen.dataset.member;
+    confirm.disabled = false;
   });
 }

@@ -46,7 +46,7 @@ export interface CrewState {
   veilUntil: number;
   aliveSince: number;
 }
-type TimeAction = "return" | "reload" | "shoot" | "charge" | "slide" | "run";
+type TimeAction = "return" | "refill" | "shoot" | "charge" | "slide" | "run";
 type TimeNode = Point & { until: number; wet: number; weapon: Weapon; clips: number[]; clip: number; pack: number };
 export type Clockwork = {
   energy: number; run: number; action?: TimeAction; until: number; node?: TimeNode;
@@ -1005,7 +1005,8 @@ export class Match {
       c.run = 0;
       this.emit("time-arrive", a, a.id);
     }
-    if (c.action && (this.time >= c.until || (c.action === "charge" && a.charge <= 0) ||
+    if (c.action && (this.time >= c.until || (c.action === "charge" && (a.charge <= 0 || a.charge >= R.chargeMax)) ||
+      (c.action === "refill" && !a.fill) ||
       (c.action === "slide" && a.slide <= 0))) c.action = undefined;
     const interval = c.node ? config.activeRecharge : config.recharge;
     c.energy = Math.min(1, c.energy + dt / interval);
@@ -1027,7 +1028,7 @@ export class Match {
     if (!action) return;
     const periods: Record<TimeAction, number> = {
       return: a.out * config.returnFactor + dt,
-      reload: R.swapTime * config.reloadFactor,
+      refill: Infinity,
       shoot: (a.hose >= 0 ? R.hoseInterval : WEAPONS[a.weapon].interval) * config.shotFactor,
       charge: R.chargeMax / config.chargeMultiplier + dt,
       slide: R.slideTime * config.slideFactor,
@@ -1073,7 +1074,13 @@ export class Match {
     if (distance(a, i.aim) > 0.1)
       a.angle = Math.atan2(i.aim.z - a.z, i.aim.x - a.x);
     if (a.skill.stun > this.time) {
-      if (a.clockwork) a.clockwork.run = 0;
+      if (a.clockwork) {
+        a.clockwork.run = 0;
+        if (a.clockwork.action === "refill" && !this.source(a)) {
+          a.fill = false;
+          a.clockwork.action = undefined;
+        }
+      }
       a.vx *= Math.exp(-16 * dt);
       a.vz *= Math.exp(-16 * dt);
       this.move(a, dt);
@@ -1112,8 +1119,10 @@ export class Match {
       this.deploy(a, i.gadgetAim ?? i.aim);
     const canFill = this.source(a);
     if (!canFill) a.refillHold = false;
+    let refillStarted = false;
     const startFill = () => {
       a.fill = true;
+      refillStarted = true;
       a.fillProgress = total(a) / capacity(a);
       a.fillSound = 0;
       a.charge = 0;
@@ -1162,6 +1171,7 @@ export class Match {
     const c = a.clockwork, timing = CREW.overclock;
     const hasBeam = a.weapon === "charge" && this.beams.some((beam) => beam.owner === a.id);
     let accelerated: TimeAction | undefined;
+    let refillCandidate = false;
     if (c) {
       if (moving < .65 || a.slide || startSlide || a.fill || a.hose >= 0 || a.skill.frost) c.run = 0;
       const fireInput = i.fire || i.press;
@@ -1170,21 +1180,27 @@ export class Match {
       const reloadIntent = i.reload && !fillKey;
       const usable = this.surge || a.clips[a.clip] + a.pack >= w.costWater - 1e-6;
       let weaponAction: TimeAction | undefined;
+      if (c.action === "refill" && (!a.fill || fireInput)) c.action = undefined;
+      refillCandidate = refillStarted || (i.autoFill === true && moving < .12 &&
+        Math.hypot(a.vx, a.vz) < .5 && !fireInput && !i.release && !a.refillHold &&
+        this.time >= a.autoFillAt && a.hose < 0 && !a.fill && !a.swap && !a.charge &&
+        !hasBeam && canFill && total(a) < capacity(a) - .01);
       if (a.hose >= 0) {
         if (i.fire && !a.shot) weaponAction = "shoot";
       } else if (!hasBeam && (!a.fill || fireInput) && (this.surge || !a.swap)) {
-        if (!this.surge && ((reloadIntent || low) && this.reloadChoice(a, !i.reload))) weaponAction = "reload";
-        else if (usable && a.weapon === "charge" && finishingCharge && a.charge >= R.chargeMin) weaponAction = "shoot";
-        else if (usable && a.weapon === "charge" && i.fire && !finishingCharge && !a.shot && a.charge < R.chargeMax) weaponAction = "charge";
-        else if (usable && a.weapon !== "charge" && !a.shot && (i.press || (i.fire && (a.id === 0 || a.weapon === "electric")))) weaponAction = "shoot";
+        const replacing = !this.surge && (reloadIntent || low) && this.reloadChoice(a, !i.reload);
+        if (!replacing && usable && a.weapon === "charge" && finishingCharge && a.charge >= R.chargeMin) weaponAction = "shoot";
+        else if (!replacing && usable && a.weapon === "charge" && i.fire && !finishingCharge && !a.shot && a.charge < R.chargeMax) weaponAction = "charge";
+        else if (!replacing && usable && a.weapon !== "charge" && !a.shot && (i.press || (i.fire && (a.id === 0 || a.weapon === "electric")))) weaponAction = "shoot";
       }
-      accelerated = this.chooseTimeAction(a, weaponAction, startSlide, dt);
+      if (weaponAction || !refillCandidate) accelerated = this.chooseTimeAction(a, weaponAction, startSlide, dt);
     }
     if (startSlide) {
       a.slide = R.slideTime;
       a.slideCd = R.slideCooldown;
       a.slideAngle = moving > 0.1 ? Math.atan2(i.z, i.x) : a.angle;
       this.emit("slide", a, a.id);
+      this.events[this.events.length - 1].angle = a.slideAngle;
     }
     this.updateFinnWater(a);
     let speed =
@@ -1227,7 +1243,7 @@ export class Match {
         (this.surge ? 1.15 : 1);
       const fasterSlide = c?.action === "slide";
       if (fasterSlide) speed *= timing.slideMultiplier;
-      speed = Math.min(speed, R.speedLimit * 1.18) * frostFactor;
+      speed = Math.min(speed, R.speedLimit * (fasterSlide ? 1.5 : 1.18)) * frostFactor;
       a.slide = Math.max(0, a.slide - dt / (fasterSlide ? timing.slideFactor : 1));
       tx = Math.cos(a.slideAngle) * speed;
       tz = Math.sin(a.slideAngle) * speed;
@@ -1291,6 +1307,9 @@ export class Match {
       !this.beams.some((beam) => beam.owner === a.id) &&
       total(a) < capacity(a) - 0.01;
     if (canAutoFill) startFill();
+    if (c && refillCandidate)
+      this.chooseTimeAction(a, refillStarted && a.fill ? "refill" : undefined, startSlide, dt);
+    if (c?.action === "refill" && !a.fill) c.action = undefined;
     const filling = a.fill;
     const wetGround = shallow(a);
     this.updateFinnWater(a);
@@ -1308,16 +1327,18 @@ export class Match {
           );
     if (a.fill) {
       const before = total(a);
+      const fillDt = dt * (c?.action === "refill" ? timing.refillMultiplier : 1);
       const clip = fillClip;
       if (clip >= 0)
-        a.clips[clip] = Math.min(w.capacity, a.clips[clip] + w.fill * dt);
+        a.clips[clip] = Math.min(w.capacity, a.clips[clip] + w.fill * fillDt);
       else if (a.gear.has("pack"))
-        a.pack = Math.min(R.packCapacity, a.pack + R.packFill * dt);
+        a.pack = Math.min(R.packCapacity, a.pack + R.packFill * fillDt);
       a.stats.refilled += total(a) - before;
       a.fillProgress = total(a) / capacity(a);
       a.fillSound -= dt;
       if (a.fillProgress >= 1 - 1e-9) {
         a.fill = false;
+        if (c?.action === "refill") c.action = undefined;
         this.emit("fill-end", a, a.id);
       } else if (a.fillSound <= 0) {
         a.fillSound = 0.27;
@@ -1370,7 +1391,7 @@ export class Match {
     if (
       !this.surge &&
       ((i.reload && !fillKey) || belowMinimum) &&
-      this.reload(a, !i.reload, accelerated === "reload")
+      this.reload(a, !i.reload)
     )
       return;
     a.dry = !this.surge && a.clips[a.clip] + a.pack < w.costWater - 1e-6;
@@ -1467,7 +1488,7 @@ export class Match {
       return { best: a.clip, amount: Math.min(a.pack, WEAPONS[a.weapon].capacity - current) };
     }
   }
-  private reload(a: Actor, automatic: boolean, accelerated: boolean) {
+  private reload(a: Actor, automatic: boolean) {
     const choice = this.reloadChoice(a, automatic);
     if (!choice) return false;
     a.swapFrom = a.clips[a.clip];
@@ -1475,7 +1496,7 @@ export class Match {
     if (!choice.amount) a.charge = 0;
     a.pack -= choice.amount;
     a.clips[a.clip] += choice.amount;
-    a.swap = R.swapTime * (accelerated ? CREW.overclock.reloadFactor : 1);
+    a.swap = R.swapTime;
     this.emit("swap", a, a.id);
     return true;
   }

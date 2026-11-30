@@ -1,5 +1,5 @@
 import { avatar, poseAvatar, type Avatar } from "./character.ts";
-import { prepareComic } from "./comic-actor.ts";
+import { prepareComic, setComicMultisampling } from "./comic-actor.ts";
 import { prepareArenaTextures } from "./arena-textures.ts";
 import type { LoadingStep } from "./loading-scene.ts";
 import { prepareEquipment } from "./comic-grip.ts";
@@ -71,7 +71,7 @@ const clockDial = new T.BufferGeometry().setFromPoints([
   new T.Vector3(0, .24, 0), new T.Vector3(0, .24, -.62),
   new T.Vector3(0, .24, 0), new T.Vector3(.38, .24, .23),
 ]);
-const clockGold = new T.LineBasicMaterial({ color: 0xffde75, toneMapped: false });
+const clockGold = new T.LineBasicMaterial({ color: 0xfff5a3, toneMapped: false });
 const stormDeck = new T.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
 const stormRim = new T.RingGeometry(0.974, 1, 56).rotateX(-Math.PI / 2);
 const stormRimInk = new T.MeshBasicMaterial({
@@ -186,6 +186,8 @@ export class View {
       powerPreference: "high-performance",
     });
     this.software = softwareAdapter.test(adapterName(this.renderer.getContext()));
+    const gl = this.renderer.getContext();
+    setComicMultisampling(gl.getParameter(gl.SAMPLES) > 0);
     this.constrained = this.software;
     this.scaleLimit = this.software ? 0.68 : 1;
     this.resolution = this.scaleLimit;
@@ -407,7 +409,8 @@ export class View {
             : 0;
     const next = clamp(
       this.resolution + change,
-      this.software ? 0.39 : this.quality === "high" ? 0.8 : this.quality === "low" ? 0.59 : 0.66,
+      this.quality === "high" ? (this.software ? .70 : .88) :
+        this.software ? .42 : this.quality === "low" ? .61 : .71,
       this.scaleLimit,
     );
     if (Math.abs(next - this.resolution) >= 0.006) {
@@ -998,8 +1001,12 @@ export class View {
           );
         }
         if (a.slide && time > (this.trailAt[i] ?? 0)) {
-          this.trailAt[i] = time + 0.095;
-          this.feedback.trail(a, 0.69, 0xd5ebe6);
+          const timeSlide = a.clockwork?.action === "slide";
+          this.trailAt[i] = time + (timeSlide ? .06 : .095);
+          this.feedback.trail(a, timeSlide ? 1.25 : .82, timeSlide ? 0xffe486 : 0xe5f7ff);
+        } else if (a.clockwork?.action === "run" && speed > 4 && time > (this.trailAt[i] ?? 0)) {
+          this.trailAt[i] = time + .105;
+          this.feedback.trail(a, .90, 0xffe996);
         }
         if (
           a.crew === "snowball" &&
@@ -1254,7 +1261,8 @@ export class View {
       if (!marker) {
         marker = new T.Group();
         this.scene.add(marker);
-        ring(marker, 0xffbe43, 0, .211, 0, .95).scale.z = .13;
+        ring(marker, 0xffa626, 0, .211, 0, 1.26).scale.z = .20;
+        ring(marker, 0xffef84, 0, .238, 0, 1.11).scale.z = .15;
         marker.add(new T.LineSegments(clockDial, clockGold));
         this.timeMarkers.push(marker);
       }

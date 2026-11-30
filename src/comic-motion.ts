@@ -20,7 +20,7 @@ export const FRAME = {
 } as const;
 
 export type Locomotion =
-  "idle" | "start" | "run" | "stop" | "turn" | "burst_run" | "slide" | "surrender";
+  "idle" | "start" | "run" | "stop" | "turn" | "burst_run" | "slide" | "slide_exit" | "surrender";
 export type Action =
   | "none"
   | "shoot"
@@ -77,6 +77,7 @@ type LocomotionInput = {
   steps: number;
   stride: number;
   speedLimit: number;
+  minStridePeriod?: number;
   enabled: boolean;
 };
 
@@ -127,6 +128,7 @@ export class MotionClock {
     let next: Locomotion;
     if (out) next = "surrender";
     else if (sliding) next = "slide";
+    else if (this.base === "slide" || this.base === "slide_exit" && this.age < .095) next = "slide_exit";
     else if (this.moving) {
       next =
         this.base === "idle" ||
@@ -138,13 +140,13 @@ export class MotionClock {
             : "run";
       // Sample actual travel. Long repaints can skip a cel without slowing or
       // resetting the movement cycle when the selected clip changes.
-      this.phase = (this.phase + (travel / input.stride) * input.steps) % 1;
+      const steps = travel / input.stride * input.steps;
+      this.phase = (this.phase + Math.min(steps, dt / (input.minStridePeriod ?? .001))) % 1;
     } else {
       next =
         this.base === "run" ||
         this.base === "burst_run" ||
         this.base === "start" ||
-        this.base === "slide" ||
         (this.base === "stop" && this.age < 0.132)
           ? "stop"
           : "idle";

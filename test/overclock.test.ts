@@ -39,7 +39,7 @@ test("腕表充能封顶，持续有效跑动才消费一次，干地和撞墙�
   assert.ok(match.time > 8);
 });
 
-test("有效射击或装弹优先于同时启动的滑铲，空枪和装水均不消费", () => {
+test("有效射击与装水优先于滑铲，空枪和普通换弹不会消耗", () => {
   const shot = setup("electric");
   shot.clock.energy = 1;
   shot.tick({ press: true, fire: true, slide: true, aim: { x: 4, z: 21 } });
@@ -52,9 +52,10 @@ test("有效射击或装弹优先于同时启动的滑铲，空枪和装水均�
   const reload = setup();
   reload.clock.energy = 1;
   reload.a.clips[0] = 0;
-  reload.tick({ reload: true, fire: true, press: true, slide: true });
-  assert.equal(reload.clock.action, "reload");
-  assert.equal(reload.a.swap, RULES.swapTime * c.reloadFactor);
+  reload.tick({ reload: true, fire: true, press: true });
+  assert.equal(reload.clock.action, undefined);
+  assert.equal(reload.clock.energy, 1);
+  assert.equal(reload.a.swap, RULES.swapTime);
   assert.equal(reload.a.stats.shots, 0);
 
   const empty = setup();
@@ -63,9 +64,43 @@ test("有效射击或装弹优先于同时启动的滑铲，空枪和装水均�
   empty.tick({ press: true });
   assert.equal(empty.clock.energy, 1);
   Object.assign(empty.a, { x: 0, z: -6 });
-  empty.tick({ reload: true });
+  empty.tick({ reload: true, slide: true });
   assert.equal(empty.a.fill, true);
-  assert.equal(empty.clock.energy, 1);
+  assert.equal(empty.clock.action, "refill");
+  assert.equal(empty.a.clips[0], WEAPONS.manual.fill * dt * c.refillMultiplier);
+  assert.ok(empty.a.slide > 0);
+});
+
+test("装水超频按缺水与实际补给决定，经过水源、补满及取消均不会留下超频", () => {
+  const full = setup("electric");
+  full.clock.energy = 1;
+  Object.assign(full.a, { x: 0, z: -6 });
+  full.tick({ reload: true });
+  assert.equal(full.a.fill, false);
+  assert.equal(full.clock.energy, 1);
+
+  const crossing = setup("electric");
+  crossing.clock.energy = 1;
+  crossing.a.clips[0] = 0;
+  Object.assign(crossing.a, { x: 0, z: -6, vx: 5 });
+  crossing.tick({ autoFill: true, x: 1 });
+  assert.equal(crossing.a.fill, true);
+  assert.equal(crossing.clock.energy, 1);
+  assert.equal(crossing.a.clips[0], WEAPONS.electric.fill * dt);
+
+  const refill = setup("electric");
+  refill.clock.energy = 1;
+  refill.a.clips[0] = 0;
+  Object.assign(refill.a, { x: 0, z: -6 });
+  refill.tick({ reload: true });
+  assert.equal(refill.clock.action, "refill");
+  refill.tick({ reload: true });
+  assert.equal(refill.clock.action, undefined);
+  assert.equal(refill.a.fill, false);
+  assert.ok(refill.clock.energy < .1);
+  refill.tick({ reload: true });
+  assert.equal(refill.clock.action, undefined);
+  assert.equal(refill.a.clips[0], WEAPONS.electric.fill * dt * (c.refillMultiplier + 1));
 });
 
 test("蓄力和滑铲加速单独作用，回场拥有最高优先级且只执行一次", () => {

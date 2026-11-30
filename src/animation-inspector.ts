@@ -31,7 +31,7 @@ export function inspectAnimation(
   panel.innerHTML = `<summary>动画检查</summary>
     <label>角色 <select name="crew">${CREW_IDS.map((id) => `<option value="${id}">${CREW[id].name}</option>`).join("")}</select></label>
     <label>装备 <select name="equipment">${Object.entries(WEAPONS).map(([id, item]) => `<option value="${id}">${item.name}</option>`).join("")}<option value="hose">固定水管</option></select></label>
-    <label>状态 <select name="state">${options(["run", "idle", "start", "stop", "turn", "burst_run", "slide", "surrender"])}</select></label>
+    <label>状态 <select name="state">${options(["run", "idle", "start", "stop", "turn", "burst_run", "slide", "slide_exit", "surrender"])}</select></label>
     <label>动作 <select name="action">${options(["none", "shoot", "reload", "refill", "skill", "pour", "return", "entrance", "dark", "victory"])}</select></label>
     <label>移动 <select name="travel">${options(directions)}</select></label>
     <label>瞄准 <select name="aim">${options(directions)}</select></label>

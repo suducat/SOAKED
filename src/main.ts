@@ -325,7 +325,9 @@ function selectMember(training: boolean) {
 function preloadLoadout() {
   const portrait = overlay.querySelector<HTMLImageElement>(".front-loadout .front-art");
   const initial = selected;
-  void portrait?.decode().then(async () => {
+  if (!portrait) return;
+  const loaded = portrait.complete && portrait.naturalWidth > 0 ? Promise.resolve() : portrait.decode();
+  void loaded.then(async () => {
     if (mode !== "crew" || !portrait.isConnected || selected !== initial) return;
     const { preloadMatchArt } = await loadViewModule();
     if (mode === "crew" && selected === initial) await preloadMatchArt([initial]);
@@ -551,7 +553,7 @@ const fillMeter = (id: string, ratio: number) => {
   if (el.style.getPropertyValue("--fraction") !== size) el.style.setProperty("--fraction", size);
 };
 let steamHudUntil = 0;
-const timeLabels = { return: "回场加速", reload: "装弹加速", shoot: "喷射加速", charge: "蓄力加速", slide: "滑铲加速", run: "疾跑加速" };
+const timeLabels = { return: "回场加速", refill: "装水加速", shoot: "喷射加速", charge: "蓄力加速", slide: "滑铲加速", run: "疾跑加速" };
 const width = (id: string, n: number) => {
   const el = get(id);
   const size = n + "%";
@@ -1259,6 +1261,7 @@ const FIXED_STEP = 1 / 60;
 let last = performance.now(),
   acc = 0,
   hudAt = 0,
+  reticleAt = 0,
   lastPaint = 0;
 let framePending = false;
 function scheduleFrame() {
@@ -1385,12 +1388,12 @@ const tick = (now: number) => {
       if (reticle.style.transform !== position)
         reticle.style.transform = position;
     }
-    const target =
-      mode === "play" && !balloonAim
-        ? match.aimTarget(match.player, aimPoint)
-        : undefined;
-    if (mode === "play") reticle.classList.toggle("on-target", !!target);
-    view.aimedAt = target?.id;
+    if (mode === "play" && now >= reticleAt) {
+      const target = balloonAim ? undefined : match.aimTarget(match.player, aimPoint);
+      reticle.classList.toggle("on-target", !!target);
+      view.aimedAt = target?.id;
+      reticleAt = now + 38;
+    } else if (mode !== "play") view.aimedAt = undefined;
     const preview =
       balloonAim && !paused
         ? touchMode

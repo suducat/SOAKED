@@ -15,7 +15,7 @@ CEL = 256
 DIRECTIONS = ("right", "left", "front", "back")
 ARMS = ("manual", "electric", "charge", "bucket", "hose")
 DIRECTIONAL = ("idle", "aim", "jog", "start", "refill", "refillMoving", "reloadMoving", "pourMoving", "pourSlide", "skill", "stop")
-PAIR = ("run", "slide", "turn")
+PAIR = ("run", "slide", "slideAim", "slideAimExit", "pourSlideAim", "turn")
 THRESHOLDS = {"idle": 6, "aim": 4, "jog": 12, "run": 12, "slide": 6,
               "turn": 4, "stop": 4, "refill": 6, "refillMoving": 6, "reloadMoving": 6, "skill": 6}
 REFLECT = {"right": "left", "left": "right", "front": "front", "back": "back"}
@@ -81,6 +81,9 @@ def audit(actual=None):
         for index, coordinates in info.get("grips", {}).items():
             if int(index) >= len(pins) or len(coordinates) != 4 or any(not 0 <= x < CEL for x in coordinates):
                 errors.append(f"{name}: invalid hands {index}")
+        for index, coordinates in info.get("watches", {}).items():
+            if int(index) >= len(pins) or len(coordinates) != 2 or any(not 0 <= x < CEL for x in coordinates):
+                errors.append(f"{name}: invalid watch {index}")
         lines.extend(["", f"## {name}", "",
                       f"{atlas.width} × {atlas.height}，{len(pins)} 张全身画格，{path.with_name(f'{name}.webp').stat().st_size // 1024} KiB。"])
         refs = {i for _, indices in index_refs(info["clips"]) for i in indices}
@@ -142,7 +145,7 @@ def audit(actual=None):
                 contents = " · ".join(coverage) or "缺少专用画格"
                 lines.append(f"| {action} | {contents} |")
             if weapon in ("electric", "charge"):
-                for key in ("idle", "aim", "jog", "run", "slide", "refill", "refillMoving", "reloadMoving"):
+                for key in ("idle", "aim", "jog", "run", "slide", "slideAim", "slideAimExit", "refill", "refillMoving", "reloadMoving"):
                     for entry in clips.get(key, {}).values():
                         if any(str(i) not in info.get("grips", {}) and not pins[i] and i not in info.get("stowed", []) for i in entry["frames"]):
                             errors.append(f"{name}/{weapon}/{key}: missing grip data")

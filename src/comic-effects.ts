@@ -109,7 +109,11 @@ export class ComicEffects {
       direction = e.angle ?? a?.angle ?? 0;
     if (e.kind === "skill-overclock" || e.kind === "time-accelerate" || e.kind === "time-arrive" || e.kind === "time-rewind") {
       const rewind = e.kind === "time-rewind";
-      this.emit("time-ticks", x, z, .66, rewind ? 2.05 : 2.6, rewind ? .23 : .4, rewind ? -.36 : .19);
+      const action = a?.clockwork?.recent;
+      const low = e.kind === "time-accelerate" && action === "slide";
+      const cast = e.kind === "skill-overclock" || e.kind === "time-arrive";
+      this.emit("time-ticks", x, z, low ? .18 : .76, cast ? 3.1 : 2.6,
+        rewind ? .23 : .41, rewind ? -.39 : .17, low ? 1.45 : 1);
       return;
     }
     if (a?.crew && e.kind === "skill-" + a.crew) {
@@ -303,7 +307,7 @@ export class ComicEffects {
     if (e.kind === "momentum" && a?.crew)
       this.emit(skill[a.crew], x, z, 0.16, 2.85, 0.43, -0.13);
     if (e.kind === "slide")
-      this.emit("rush-trace", x, z, 0.18, 2.0, 0.31, -0.15);
+      this.emit("rush-trace", x, z, 0.16, 2.3, 0.29, -Math.sin(direction) * .16, Math.cos(direction) < 0 ? -1.2 : 1.2);
     if (e.kind === "rush-swift" && a) {
       const heading = Math.atan2(a.vz, a.vx);
       this.emit(

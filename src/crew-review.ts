@@ -12,6 +12,7 @@ type AtlasInfo = {
   cellOrigin: Pixel;
   equipment?: Partial<Record<Weapon | "hose", WholeBodyClips>>;
   grips?: Record<number, readonly [number, number, number, number]>;
+  watches?: Record<number, Pixel>;
   bounds: readonly (readonly [number, number, number, number])[];
 };
 

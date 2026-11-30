@@ -12,6 +12,10 @@ export type WholeBodyClips = {
   jog: Directions;
   run: Pairs;
   slide: Pairs;
+  slideAim?: Pairs;
+  slideExit?: Directions;
+  slideAimExit?: Pairs;
+  darkSlide?: Directions;
   turn?: Pairs;
   start?: Directions;
   stop?: Directions;
@@ -20,12 +24,13 @@ export type WholeBodyClips = {
   reloadMoving?: Directions;
   pourMoving?: Directions;
   pourSlide?: Directions;
+  pourSlideAim?: Pairs;
   skill?: Directions;
   special?: Partial<Record<PoseAction | "surrender", Directions>>;
 };
 
 export type ClipClock = "idle" | "aim" | "gait" | "start" | "stop" | "turn" | "slide" |
-  "refill" | "reload" | "skill" | "surrender" | "entrance" | "return" | "pour" | "darkIdle" |
+  "refill" | "reload" | "skill" | "surrender" | "entrance" | "return" | "pour" | "darkIdle" | "slideExit" |
   "celebrate" | "passive" | "victory" | "hit";
 
 const reflect = (x: Facing): Facing => x === "left" ? "right" : x === "right" ? "left" : x;
@@ -90,14 +95,36 @@ export function selectBodyClip(
     const selected = direction(clips.special?.[action], aim, `special.${action}`, action);
     if (selected) return selected;
   }
-  if (action === "skill") {
+  if (state === "slide_exit") {
+    if (shooting) {
+      const aimed = pair(clips.slideAimExit, travel, aim, "slideExit", "slideAimExit", true);
+      if (aimed) return aimed;
+    }
+    const selected = direction(clips.slideExit, travel, "slideExit", "slideExit");
+    if (selected) return selected;
+  }
+  if (action === "skill" && state !== "slide") {
     const selected = direction(clips.skill, moving ? travel : aim, "skill", "skill");
     if (selected) return selected;
   }
   if (state === "slide") {
-    if (action === "pour") {
-      const selected = direction(clips.pourSlide, aim, "pourSlide", "slide");
+    if (action === "dark") {
+      const selected = direction(clips.darkSlide, travel, "darkSlide", "slide");
       if (selected) return selected;
+    }
+    if (action === "pour") {
+      const paired = pair(clips.pourSlideAim, travel, aim, "slide", "pourSlideAim");
+      if (paired) return paired;
+      const selected = direction(clips.pourSlide, travel, "pourSlide", "slide");
+      if (selected) return selected;
+    }
+    if (shooting && clips.slideAim) {
+      const aimed = pair(clips.slideAim, travel, aim, "slide", "slideAim");
+      if (aimed) return aimed;
+      // Maintain the athletic pose and allow the held prop to track the target.
+      const lateralAim = aim === "left" ? "left" : "right";
+      const near = pair(clips.slideAim, lateralAim, lateralAim, "slide", "slideAim");
+      if (near) return { ...near, fallback: `missing ${travel}:${aim}` };
     }
     return pair(clips.slide, travel, shooting ? aim : travel, "slide", "slide", true);
   }
@@ -145,6 +172,9 @@ export function selectBodyClip(
 }
 
 export function frameIndex(indices: readonly number[], phase: number, clock?: ClipClock) {
+  if (clock === "slide" && indices.length === 6) {
+    return indices[phase < .10 ? 0 : phase < .25 ? 1 : phase < .47 ? 2 : phase < .70 ? 3 : phase < .89 ? 4 : 5]!;
+  }
   if (clock === "turn" && indices.length >= 3) {
     // Reserve 80 ms for the planted, compressed second drawing of the turn.
     if (phase < .18) return indices[0]!;
