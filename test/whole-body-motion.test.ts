@@ -124,7 +124,9 @@ test("动画片段先确定，再选择对应时钟；滑铲不会借用站立�
     gait: .77, gaitPeriod: .7, baseAge: 8, elapsed: 3.1,
     cast: .4, turnAge: .08, entryAge: .2, returnAge: .25, pourAge: .19, slide: .08,
   };
-  assert.equal(selectBodyClip(gear, "slide", "right", "left", true, "pour")?.name, "pourSlide.right");
+  const slidingPour = selectBodyClip(gear, "slide", "right", "left", true, "pour");
+  assert.equal(slidingPour?.name, "pourSlide.right");
+  assert.equal(slidingPour?.clock, "slide");
   assert.equal(selectBodyClip(gear, "run", "right", "right", true, "pour")?.name, "pourMoving.right");
   assert.equal(selectBodyClip(gear, "surrender", "right", "right", true, "pour")?.clock, "surrender");
   assert.equal(clipPlayback("surrender", time).phase, 1);

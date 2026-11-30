@@ -96,7 +96,7 @@ export function selectBodyClip(
   }
   if (state === "slide") {
     if (action === "pour") {
-      const selected = direction(clips.pourSlide, aim, "pourSlide", "pour");
+      const selected = direction(clips.pourSlide, aim, "pourSlide", "slide");
       if (selected) return selected;
     }
     return pair(clips.slide, travel, shooting ? aim : travel, "slide", "slide", true);
