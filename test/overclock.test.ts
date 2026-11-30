@@ -85,8 +85,9 @@ test("装水超频按缺水与实际补给决定，经过水源、补满及取�
   Object.assign(crossing.a, { x: 0, z: -6, vx: 5 });
   crossing.tick({ autoFill: true, x: 1 });
   assert.equal(crossing.a.fill, true);
-  assert.equal(crossing.clock.energy, 1);
-  assert.equal(crossing.a.clips[0], WEAPONS.electric.fill * dt);
+  assert.equal(crossing.clock.action, "refill");
+  assert.ok(crossing.clock.energy < .1);
+  assert.equal(crossing.a.clips[0], WEAPONS.electric.fill * dt * c.refillMultiplier);
 
   const refill = setup("electric");
   refill.clock.energy = 1;
@@ -195,7 +196,7 @@ test("超载期间被击败取消回溯并保留冷却，进入商店也不跨�
   assert.equal(shop.clock.node, undefined);
 });
 
-test("一次喷射超频覆盖 1.5 秒内的多次喷射，并恢复原始间隔", () => {
+test("一次喷射超频覆盖配置时段内的多次喷射，并恢复原始间隔", () => {
   const { match, a, clock, tick } = setup("manual");
   const input = { fire: true, aim: { x: RULES.halfX, z: 21 } };
   clock.energy = 1;
@@ -204,7 +205,7 @@ test("一次喷射超频覆盖 1.5 秒内的多次喷射，并恢复原始间隔
   assert.ok(Math.abs(end - match.time - c.shotDuration) < 1e-8);
   const base = WEAPONS.manual.interval;
   let quick = 0, normal = 0;
-  for (let i = 0; i < 110; i++) {
+  for (let i = 0; i < Math.ceil((c.shotDuration + .6) / dt); i++) {
     const shots = a.stats.shots;
     tick(input);
     if (a.stats.shots === shots) continue;
@@ -219,4 +220,20 @@ test("一次喷射超频覆盖 1.5 秒内的多次喷射，并恢复原始间隔
   assert.ok(quick > 1 && normal > 0);
   assert.equal(clock.action, undefined);
   assert.equal(a.stats.used, a.stats.shots * WEAPONS.manual.costWater);
+});
+
+test("进行中的装水可在腕表就绪时进入超频，出水立即结束", () => {
+  const { a, clock, tick } = setup("electric");
+  Object.assign(a, { x: 0, z: -6 });
+  a.clips[0] = 0;
+  tick({ reload: true, x: 1 });
+  assert.equal(clock.action, undefined);
+  clock.energy = 1;
+  tick({ x: 1 });
+  assert.equal(clock.action, "refill");
+  assert.equal(a.clips[0], WEAPONS.electric.fill * dt * (1 + c.refillMultiplier));
+  Object.assign(a, { x: -5, z: -20 });
+  tick();
+  assert.equal(a.fill, false);
+  assert.equal(clock.action, undefined);
 });

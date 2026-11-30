@@ -67,6 +67,23 @@ export function facing(x: number, y: number, previous: Facing): Facing {
   return y > 0 ? "back" : "front";
 }
 
+// A vertically moving silhouette should not mirror when a wall deflects
+// its velocity briefly or the camera swings while the player aims.
+export class TravelFacing {
+  private candidate?: Facing;
+  private age = 0;
+  update(x: number, y: number, previous: Facing, dt: number): Facing {
+    const vertical = previous === "front" || previous === "back";
+    const next = Math.abs(x) > Math.abs(y) * (vertical ? 1.65 : .90)
+      ? x < 0 ? "left" : "right"
+      : y > 0 ? "back" : "front";
+    if (next === previous) { this.candidate = undefined; return previous; }
+    if (next !== this.candidate) { this.candidate = next; this.age = 0; }
+    this.age += dt;
+    return this.age >= .085 ? next : previous;
+  }
+}
+
 type LocomotionInput = {
   dt: number;
   x: number;

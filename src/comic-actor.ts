@@ -7,6 +7,7 @@ import {
   facing,
   celPoint,
   MotionClock,
+  TravelFacing,
   TurnClock,
   turnDuration,
   type Facing,
@@ -318,6 +319,9 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
     rim: true, sampling: .79,
   };
   const clock = new MotionClock();
+  const overclockTravel = id === "overclock" ? new TravelFacing() : undefined;
+  let refillPoseDirection: Facing = "right";
+  let refillPhase = 0;
   const spriteTrigger = new SpriteTrigger();
   const turn = new TurnClock();
   let direction: Facing = "front",
@@ -556,7 +560,9 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
       const moveY = id === "overclock" ? projectedY / Math.max(.1, Math.hypot(up.x, up.z)) : projectedY;
       if (inMatch && dt > 0) {
         direction = facing(sx, sy, direction);
-        const nextTravel = moving ? facing(moveX, moveY, travelDirection) : travelDirection;
+        const nextTravel = moving
+          ? overclockTravel?.update(moveX, moveY, travelDirection, dt) ?? facing(moveX, moveY, travelDirection)
+          : travelDirection;
         turn.update(dt, travelDirection, nextTravel, moving && !aiming && !a.fill && !a.swap && !cast);
         travelDirection = nextTravel;
       }
@@ -571,6 +577,14 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
         celebrate: celebrate > 0,
         passive: passive > 0,
       });
+      const overclockRefill = id === "overclock" && next === "refill";
+      if (overclockRefill) {
+        if (action !== "refill") {
+          refillPhase = 0;
+          refillPoseDirection = (moving ? travelDirection : direction) === "left" ? "left" : "right";
+        }
+        refillPhase = (refillPhase + dt / (a.clockwork?.action === "refill" ? .36 : .66)) % 1;
+      }
       if (next !== action) {
         action = next;
         actionAt = age;
@@ -601,7 +615,7 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
       const poseAction = preview?.action ?? (realOut ? "none" : returning ? "return" :
         entering ? "entrance" : (!sliding && !slideExit && action === "skill") || action === "victory" ? action :
         pouring ? "pour" : dark && !slideExit && action !== "refill" && action !== "reload" ? "dark" : action);
-      const aim = preview?.aim ?? (turning ? turn.to : direction);
+      const aim = preview?.aim ?? (overclockRefill ? refillPoseDirection : turning ? turn.to : direction);
       const base = preview?.state ?? (turning && !returning ? "turn" : clock.base);
       const armed = preview ? preview.action === "shoot" : aiming;
       const identity = base === "surrender" || poseAction === "entrance" ||
@@ -636,7 +650,9 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
         turnAge: turn.elapsed, entryAge: entryAge ?? 0, returnAge: age - returnAt,
         pourAge: age - bucketAt, slide: a.slide, fasterReturn, fasterRefill: a.clockwork?.action === "refill",
       });
-      const phase = preview && debugPose.previewPhase !== null ? debugPose.previewPhase : timeline.phase;
+      const phase = preview && debugPose.previewPhase !== null ? debugPose.previewPhase :
+        !preview && overclockRefill && (candidate.name.startsWith("refill.") || candidate.name.startsWith("refillMoving."))
+          ? refillPhase : timeline.phase;
       const shownFrame = import.meta.env.DEV && preview && debugPose.previewStep !== null
         ? candidate.indices[((debugPose.previewStep % candidate.indices.length) + candidate.indices.length) % candidate.indices.length]!
         : frameIndex(candidate.indices, phase, candidate.clock);

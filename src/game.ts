@@ -1119,10 +1119,8 @@ export class Match {
       this.deploy(a, i.gadgetAim ?? i.aim);
     const canFill = this.source(a);
     if (!canFill) a.refillHold = false;
-    let refillStarted = false;
     const startFill = () => {
       a.fill = true;
-      refillStarted = true;
       a.fillProgress = total(a) / capacity(a);
       a.fillSound = 0;
       a.charge = 0;
@@ -1169,8 +1167,11 @@ export class Match {
       }
     const startSlide = i.slide && a.slideCd === 0 && a.hose < 0;
     const c = a.clockwork, timing = CREW.overclock;
-    const hasBeam = a.weapon === "charge" && this.beams.some((beam) => beam.owner === a.id);
-    let refillCandidate = false;
+    const hasBeam = this.beams.some((beam) => beam.owner === a.id);
+    const wantsAutoFill = Boolean(i.autoFill && this.time >= a.autoFillAt &&
+      !i.fire && !i.press && !i.release && !a.refillHold && a.hose < 0 &&
+      !a.swap && !a.charge && !hasBeam && total(a) < capacity(a) - .01);
+    const refillCandidate = a.fill || wantsAutoFill && canFill;
     if (c) {
       if (moving < .65 || a.slide || startSlide || a.fill || a.hose >= 0 || a.skill.frost) c.run = 0;
       const fireInput = i.fire || i.press;
@@ -1180,10 +1181,6 @@ export class Match {
       const usable = this.surge || a.clips[a.clip] + a.pack >= w.costWater - 1e-6;
       let weaponAction: TimeAction | undefined;
       if (c.action === "refill" && (!a.fill || fireInput)) c.action = undefined;
-      refillCandidate = refillStarted || (i.autoFill === true && moving < .12 &&
-        Math.hypot(a.vx, a.vz) < .5 && !fireInput && !i.release && !a.refillHold &&
-        this.time >= a.autoFillAt && a.hose < 0 && !a.fill && !a.swap && !a.charge &&
-        !hasBeam && canFill && total(a) < capacity(a) - .01);
       if (a.hose >= 0) {
         if (i.fire && !a.shot) weaponAction = "shoot";
       } else if (!hasBeam && (!a.fill || fireInput) && (this.surge || !a.swap)) {
@@ -1229,7 +1226,7 @@ export class Match {
     if (charging && !i.release) speed *= R.chargeMoveFactor;
     const frostFactor = 1 - CREW.snowball.maxSlow * a.skill.frost;
     speed *= frostFactor;
-    speed = Math.min(speed, R.speedLimit);
+    speed = Math.min(speed, R.speedLimit * (c?.action === "run" ? timing.runSpeedLimit : 1));
     const inputScale = speed / Math.max(1, moving);
     let tx = i.x * inputScale,
       tz = i.z * inputScale;
@@ -1291,23 +1288,9 @@ export class Match {
     )
       a.autoFillAt = this.time + R.autoFillDelay;
     if (a.fill && (i.fire || i.press || !underWaterSource)) a.fill = false;
-    const canAutoFill =
-      i.autoFill &&
-      this.time >= a.autoFillAt &&
-      !i.fire &&
-      !i.press &&
-      !i.release &&
-      !a.refillHold &&
-      a.hose < 0 &&
-      !a.fill &&
-      !a.swap &&
-      !a.charge &&
-      underWaterSource &&
-      !this.beams.some((beam) => beam.owner === a.id) &&
-      total(a) < capacity(a) - 0.01;
-    if (canAutoFill) startFill();
-    if (c && refillCandidate)
-      this.chooseTimeAction(a, refillStarted && a.fill ? "refill" : undefined, startSlide, dt);
+    if (wantsAutoFill && underWaterSource && !a.fill) startFill();
+    if (c && a.fill && total(a) < capacity(a) - .01)
+      this.chooseTimeAction(a, "refill", false, dt);
     if (c?.action === "refill" && !a.fill) c.action = undefined;
     const filling = a.fill;
     const wetGround = shallow(a);

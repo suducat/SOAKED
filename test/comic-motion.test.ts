@@ -137,3 +137,12 @@ test("贴图挂点以画布中心为原点，脚底偏移只应用一次", () =>
   celPoint([168, 154], true, hand);
   assert.equal(hand.x, -40 / 256);
 });
+
+test("锁定上下跑动的朝向，短暂横向摆动不翻转，持续换向仍可切换", async () => {
+  const { TravelFacing } = await import("../src/comic-motion.ts");
+  const facing = new TravelFacing();
+  for (const x of [1.8, -1.8, 1.2, -1.2, .1])
+    assert.equal(facing.update(x, -1, "front", .035), "front");
+  assert.equal(facing.update(1, 0, "front", .04), "front");
+  assert.equal(facing.update(1, 0, "front", .05), "right");
+});
