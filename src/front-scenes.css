@@ -199,7 +199,7 @@ body[data-mode="menu"] #overlay:not([hidden]):has(.front-lobby) {
   align-self: end;
   margin-bottom: clamp(12px, 4vh, 42px);
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--roster-count), minmax(0, 1fr));
   gap: clamp(2px, 0.32vw, 6px);
   perspective: 600px;
   animation: front-nav-in 230ms ease-out both;
@@ -454,7 +454,8 @@ body[data-mode="menu"] #overlay:not([hidden]):has(.front-lobby) {
   .front-header .front-link { min-height: 30px; padding: 4px 0; }
   .front-roster {
     grid-column: 1;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(var(--roster-count), minmax(45px, 1fr));
+    overflow-x: auto;
     justify-items: center;
     gap: 4px;
   }

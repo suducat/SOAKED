@@ -62,6 +62,16 @@ const gadgetRim = new T.MeshBasicMaterial({
   toneMapped: false,
 });
 const soapBar = new T.CapsuleGeometry(0.57, 1.1, 5, 16);
+const zoneCrystal = new T.OctahedronGeometry(1);
+const clockDial = new T.BufferGeometry().setFromPoints([
+  ...Array.from({ length: 12 }, (_, i) => {
+    const angle = i * Math.PI / 6;
+    return [i % 3 ? .79 : .7, .96].map((r) => new T.Vector3(r * Math.sin(angle), .24, r * Math.cos(angle)));
+  }).flat(),
+  new T.Vector3(0, .24, 0), new T.Vector3(0, .24, -.62),
+  new T.Vector3(0, .24, 0), new T.Vector3(.38, .24, .23),
+]);
+const clockGold = new T.LineBasicMaterial({ color: 0xffde75, toneMapped: false });
 const stormDeck = new T.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
 const stormRim = new T.RingGeometry(0.974, 1, 56).rotateX(-Math.PI / 2);
 const stormRimInk = new T.MeshBasicMaterial({
@@ -113,6 +123,7 @@ export class View {
   private footAt: number[] = [];
   private trailAt: number[] = [];
   zoneMeshes: T.Group[] = [];
+  private timeMarkers: T.Group[] = [];
   balloons: T.Mesh[] = [];
   focus = new T.Vector3();
   point = new T.Vector3();
@@ -445,7 +456,14 @@ export class View {
       if (Math.max(image.width, image.height) > limit)
         throw new Error("角色图集超过当前设备支持的纹理尺寸");
     }
-    for (const texture of [...atlases, ...gear, ...effects]) {
+    for (const texture of atlases) {
+      if (this.uploaded.get(texture) === texture.version) continue;
+      // Large level-zero uploads and mip generation are deliberately separated by paints.
+      await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+      this.renderer.initTexture(texture);
+      this.uploaded.set(texture, texture.version);
+    }
+    for (const texture of [...gear, ...effects]) {
       if (this.uploaded.get(texture) === texture.version) continue;
       this.renderer.initTexture(texture);
       this.uploaded.set(texture, texture.version);
@@ -663,7 +681,7 @@ export class View {
       } else if (e.kind === "skill-" + match.player.crew) {
         this.shake = Math.max(
           this.shake,
-          e.kind === "skill-pulse" || e.kind === "skill-finn" ? 1.05 : 0.81,
+          e.kind === "skill-overclock" ? .28 : e.kind === "skill-pulse" || e.kind === "skill-finn" ? 1.05 : 0.81,
         );
       }
     }
@@ -699,6 +717,7 @@ export class View {
       );
     if (
       e.kind.startsWith("skill-") &&
+      e.kind !== "skill-overclock" &&
       !["skill-ready", "skill-refresh"].includes(e.kind) &&
       actor?.crew
     )
@@ -1228,11 +1247,30 @@ export class View {
   }
   private drawZones(match: Match | null) {
     const zones = match?.zones ?? [];
+    let clockMarkers = 0, zoneIndex = 0;
+    for (const z of zones) {
+      if (z.kind !== "time") continue;
+      let marker = this.timeMarkers[clockMarkers++];
+      if (!marker) {
+        marker = new T.Group();
+        this.scene.add(marker);
+        ring(marker, 0xffbe43, 0, .211, 0, .95).scale.z = .13;
+        marker.add(new T.LineSegments(clockDial, clockGold));
+        this.timeMarkers.push(marker);
+      }
+      this.zoneBounds.center.set(z.x, 1, z.z);
+      marker.visible = this.viewFrustum.intersectsSphere(this.zoneBounds);
+      marker.position.set(z.x, 0, z.z);
+      marker.rotation.y = -((z.until - (match?.time ?? 0)) / CREW.overclock.duration) * Math.PI * 2;
+    }
+    for (let i = clockMarkers; i < this.timeMarkers.length; i++) this.timeMarkers[i].visible = false;
     stormClock.value = this.clock;
-    for (let i = 0; i < Math.max(zones.length, this.zoneMeshes.length); i++) {
-      const z = zones[i];
+    for (let i = 0; ; i++) {
+      while (zones[zoneIndex]?.kind === "time") zoneIndex++;
+      const z = zones[zoneIndex++];
       let root = this.zoneMeshes[i];
       if (!z) {
+        if (!root) break;
         root.visible = false;
         continue;
       }
@@ -1262,7 +1300,7 @@ export class View {
             r = Math.sqrt(k / 13) * R.bubbleRadius;
           const o = mesh(
             root,
-            new T.OctahedronGeometry(1),
+            zoneCrystal,
             new T.MeshToonMaterial({
               color: k % 2 ? 0x90dfff : 0xeee0ff,
               opacity: 0.58,

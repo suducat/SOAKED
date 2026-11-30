@@ -34,5 +34,11 @@
     "steps": 1.52,
     "lean": 0.13,
     "trail": "#9667f2"
+  },
+  "overclock": {
+    "size": 3.03,
+    "steps": 1.31,
+    "lean": 0.103,
+    "trail": "#ffc243"
   }
 }

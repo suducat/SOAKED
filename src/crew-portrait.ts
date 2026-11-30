@@ -1,4 +1,5 @@
 import type { CrewId } from "./config.ts";
+import { scenePortrait } from "./scene-art.ts";
 
 const portraits = new Map<CrewId, string>();
 const palette: Record<CrewId, [string, string, string]> = {
@@ -8,9 +9,11 @@ const palette: Record<CrewId, [string, string, string]> = {
   finn: ["#336583", "#f2bda5", "#58a3dc"],
   snowball: ["#4f819b", "#84cee6", "#edfaff"],
   shadow: ["#282146", "#d5b4d9", "#9871e3"],
+  overclock: ["#352639", "#d59258", "#ffcb6c"],
 };
 
 export function crewPortrait(id: CrewId) {
+  if (id === "overclock") return scenePortrait(id);
   const cached = portraits.get(id);
   if (cached) return cached;
   const canvas = document.createElement("canvas");

@@ -144,7 +144,13 @@ export function selectBodyClip(
     direction(clips.idle, aim, "idle", "idle");
 }
 
-export function frameIndex(indices: readonly number[], phase: number) {
+export function frameIndex(indices: readonly number[], phase: number, clock?: ClipClock) {
+  if (clock === "turn" && indices.length >= 3) {
+    // Reserve 80 ms for the planted, compressed second drawing of the turn.
+    if (phase < .18) return indices[0]!;
+    if (phase < .58) return indices[1]!;
+    phase = (2 + (phase - .58) / .42 * (indices.length - 2)) / indices.length;
+  }
   return indices[Math.min(indices.length - 1, Math.floor(Math.max(0, phase) * indices.length))]!;
 }
 
@@ -155,7 +161,7 @@ export function wholeBodyCel(
   const chosen = selectBodyClip(clips, state, travel, aim, shooting, action);
   if (!chosen) return;
   const { indices, mirror } = chosen;
-  return { frame: frameIndex(indices, phase), mirror, count: indices.length, indices };
+  return { frame: frameIndex(indices, phase, chosen.clock), mirror, count: indices.length, indices };
 }
 
 export class SpriteTrigger {

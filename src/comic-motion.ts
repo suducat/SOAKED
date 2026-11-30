@@ -32,7 +32,7 @@ export type Action =
   | "hit"
   | "victory";
 export type Facing = "front" | "right" | "back" | "left";
-export const turnDuration = 0.165;
+export const turnDuration = 0.2;
 
 export class TurnClock {
   from: Facing = "front";

@@ -10,6 +10,7 @@ const palette: Record<CrewId, [string, string]> = {
   finn: ["#64deff", "#ffe55c"],
   snowball: ["#a5e9ff", "#e6d8ff"],
   shadow: ["#cf9bff", "#efe1ff"],
+  overclock: ["#ffca52", "#fff1b4"],
 };
 
 const logo = '<span class="front-logo" aria-label="SOAKED!">SOAKED<span>!</span></span>';
@@ -57,7 +58,7 @@ export function loadoutScene(member: CrewId, weapon: Weapon, training: boolean) 
     <header class="front-header">${logo}<h1 id="crew-title">成员与装备</h1>
       <button type="button" class="front-link" data-action="crew-back">← 返回</button>
     </header>
-    <nav class="front-roster" aria-label="选择成员">
+    <nav class="front-roster" aria-label="选择成员" style="--roster-count:${CREW_IDS.length}">
       ${CREW_IDS.map((id) => `<button type="button" data-action="crew-member" data-id="${id}" aria-pressed="${id === member}" style="${memberTheme(id)}">
         <span class="front-roster-art"><img src="${rosterArt(id)}" width="176" height="322" alt=""></span>
         <span class="front-roster-copy"><i aria-hidden="true">${CREW[id].icon}</i><strong>${CREW[id].name}</strong><small>${CREW[id].code}</small></span>

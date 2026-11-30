@@ -1,20 +1,22 @@
 #hud .match-vitals {
-  --ocean: #052d46;
-  width: clamp(180px, 25vw, 390px);
-  padding: 8px 15px 9px;
-  background: linear-gradient(107deg, #052c46ea, #0a4364ec 65%, #072b45e8);
+  display: grid;
+  gap: 4px;
+  width: clamp(148px, 22vw, 340px);
+  padding: 0;
+  background: none;
   border: 0;
-  border-radius: 0;
   box-shadow: none;
-  clip-path: polygon(4% 0, 100% 0, 96% 100%, 0 100%);
 }
+#hud .hud-liquid, #hud .hud-combo { padding: 4px 10px 5px; background: #eaffff; border: 2px solid #fffef3; border-radius: 9px 3px 9px 3px; box-shadow: 0 2px #079bad; }
+#hud .hud-combo { background: #fff4a2; border-color: #fffabd; box-shadow: 0 2px #d49425; }
 #hud .match-vitals .wet-label {
-  color: #effbff;
+  color: #083c58;
   font-size: .8rem;
   letter-spacing: .025em;
 }
-#hud .wet-label i { color: #6cf9ff; }
-#hud #wet-value { color: #fff8e8; font-size: clamp(1.25rem, 3vw, 2.1rem); line-height: .95; }
+#hud .wet-label i { color: #007d9b; }
+#hud #wet-value { color: #094e69; font-size: clamp(1.25rem, 3vw, 1.95rem); line-height: .95; }
+#hud .hud-liquid:has([data-wet="danger"]) #wet-value { color: #b12b3f; }
 #hud .vitals-meter {
   display: block;
   height: 11px;
@@ -32,12 +34,17 @@
 #hud .wet i { background: linear-gradient(#c7ffff, #21e6ff 40%, #1687f7); }
 #hud .wet[data-wet="warning"] i { background: linear-gradient(#fff2b9, #ffc465 60%, #f39165); }
 #hud .wet[data-wet="danger"] i { background: linear-gradient(#ffe2c7, #ff8262 44%, #ef4a73); }
-#hud .momentum-label { margin-top: 5px; color: #f6f7a7; font-size: .7rem; }
+#hud .momentum-label { gap: 3px; margin: 0; color: #3e2e0e; font-size: .7rem; }
 #hud #momentum-value { margin-left: auto; }
 #hud .momentum { height: 7px; border-color: #f4ef89a0; }
 #hud .momentum i {
-  background: repeating-linear-gradient(120deg, #ffffa4 0 13px, #f2ee43 14px 29px);
+  background: linear-gradient(#ffffa4,#ffdb35);
 }
+#hud .momentum::after {
+  content: ""; position: absolute; inset: 0;
+  background: repeating-linear-gradient(115deg, transparent 0 calc(16.667% - 2px), #1d2c42 0 16.667%);
+}
+#hud .momentum { position: relative; }
 #hud .momentum[data-burst="active"] i {
   animation: hud-burst 240ms ease-out both;
   background: linear-gradient(90deg, #eeff45, #fffbc0);
@@ -73,11 +80,21 @@
   width: 21px; height: 21px; border-radius: 50%; color: #09283d; background: var(--crew-ink); font-style: normal;
 }
 #hud .skill-dial strong { position: absolute; color: #fff; font-size: 1.4rem; text-shadow: 0 1px 5px #001020, 0 0 9px #001020; }
-#hud .skill-copy { flex: 0 1 auto; display: grid; gap: 2px; padding: 5px 13px 5px 8px; background: linear-gradient(90deg,#042c48e8,#052e49bf,transparent); text-shadow: 0 1px 3px #051527; }
-#hud .skill-copy strong { color: #fff; font-size: .95rem; }
-#hud .skill-copy span { color: #e2f3f9; }
-#hud .skill-ready .skill-copy span { color: var(--crew-ink); }
-#hud .skill-copy small { color: var(--crew-ink); font-weight: 750; }
+#hud .skill-copy { flex: 0 1 auto; display: grid; gap: 2px; padding: 0; text-shadow: 0 1px 3px #092737; }
+#hud .skill-copy strong { color: #fff; font-size: .95rem; -webkit-text-stroke: .16em #102b4d; paint-order: stroke fill; }
+#hud .skill-copy span, #hud .skill-copy small { width: max-content; padding: 1px 5px; border-radius: 4px; color: #092d48; background: #f1fdffe8; text-shadow: none; }
+#hud .skill-ready .skill-copy span, #hud .skill-copy small { background: var(--crew-ink, #80dcff); }
+#hud .skill-copy small { font-weight: 750; }
+#hud .hud-watch:not([hidden]) { display: flex; align-items: center; gap: 4px; }
+#hud .hud-watch i {
+  position: relative; display: grid; place-items: center; width: 21px; height: 21px; border-radius: 50%;
+  background: conic-gradient(#ffcd4c calc(1turn * var(--fraction, 0)), #816347 0);
+  border: 1px solid #fff2c2;
+}
+#hud .hud-watch i::before { content: ""; width: 13px; height: 13px; border-radius: 50%; background: #29253c; }
+#hud .hud-watch i::after { content: ""; position: absolute; width: 4px; height: 5px; top: 5px; left: 9px; border-left: 1px solid #ffea9b; border-bottom: 1px solid #ffea9b; }
+#hud .hud-watch small { background: #fff0b3; }
+#hud .hud-watch.charged small { background: #ffce54; }
 #hud .match-kit {
   min-width: clamp(130px, 17vw, 280px);
   display: grid;
@@ -99,7 +116,8 @@
 #hud .scoreboard { max-width: min(620px, 65vw); }
 #hud .scoreboard .timer { color: #fff9df; }
 @media (max-width: 720px) {
-  #hud .match-vitals { width: clamp(128px, 25vw, 190px); padding-inline: 8px; }
+  #hud .match-vitals { width: clamp(112px, 25vw, 190px); }
+  #hud .hud-liquid, #hud .hud-combo { padding-inline: 5px; }
   #hud .match-kit { min-width: 120px; padding-left: 11px; }
   #hud .match-kit #hud-weapon-art { display: none; }
   #hud .skill-copy { max-width: 103px; padding-right: 3px; }

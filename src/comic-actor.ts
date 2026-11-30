@@ -1,6 +1,5 @@
 import { clipPlayback } from "./clip-playback.ts";
 import * as T from "three";
-import { stickerCoverage } from "./sticker-ink.ts";
 import { CREW, RULES, WEAPONS, type CrewId, type Weapon } from "./config.ts";
 import { finnSwimming, shadowReady, type Actor } from "./game.ts";
 import {
@@ -137,6 +136,8 @@ const fragmentShader = `
   uniform vec3 tint;
   uniform float wet;
   uniform float highlight;
+  uniform float clockGlow;
+  uniform float timeEcho;
   uniform vec4 palm;
   uniform vec4 support;
   uniform vec4 bounds;
@@ -156,7 +157,6 @@ const fragmentShader = `
     vec2 first=cell/grid+cellPixel*.5;
     return textureGrad(image,clamp(uv,first,first+(cellSize-1.)*cellPixel),sampleDx,sampleDy);
   }
-  ${stickerCoverage.replaceAll("texture2D", "cellSample")}
   void main(){
     vec2 footprint=4./(cellSize*grid);
     // Prevent coarse mip levels from reading the adjacent drawing. Keep
@@ -169,18 +169,29 @@ const fragmentShader = `
       if (inside>1.) discard;
     }
     vec4 tex=cellSample(atlas,vUv);
-    if (tex.a < .44) {
-      if (palm.z>0. || rimEnabled<.5) discard;
-      vec2 pixel=1./(cellSize*grid);
-      vec2 edge=clamp(max(abs(sampleDx),abs(sampleDy))*(.82+rimBoost*.70),pixel*1.1,pixel*3.2);
-      if(stickerCoverage(atlas,vUv,edge)<.50) discard;
-      gl_FragColor=vec4(1.,1.,1.,1.);
+    if(timeEcho>0.) {
+      if(tex.a<.2) discard;
+      gl_FragColor=vec4(1.,.62,.15,timeEcho*tex.a);
       #include <colorspace_fragment>
       return;
     }
+    if (tex.a < .65 && palm.z<=0. && rimEnabled>=.5) {
+      vec2 pixel=1./(cellSize*grid);
+      vec2 edge=clamp(max(abs(sampleDx),abs(sampleDy))*(.74+rimBoost*.62),pixel,pixel*2.8);
+      float alpha=max(max(cellSample(atlas,vUv+vec2(edge.x,0.)).a,cellSample(atlas,vUv-vec2(edge.x,0.)).a),
+        max(cellSample(atlas,vUv+vec2(0.,edge.y)).a,cellSample(atlas,vUv-vec2(0.,edge.y)).a));
+      if(alpha<.28) discard;
+      vec3 paper=mix(vec3(.99,.99,1.),tint,.53*highlight);
+      gl_FragColor=vec4(mix(paper,tex.rgb,smoothstep(.25,.66,tex.a)),smoothstep(.28,.72,alpha));
+      #include <colorspace_fragment>
+      return;
+    }
+    if (tex.a < .42) discard;
     vec3 ink=mix(tex.rgb,tex.rgb*vec3(.76,.90,1.08),wet);
     ink=mix(ink,vec3(.35,.16,.70),veil*.76);
     ink=mix(ink,ink*.73+tint*.40,highlight*.48);
+    float gold=smoothstep(.11,.46,tex.r-tex.b)*smoothstep(.18,.63,tex.g);
+    ink=mix(ink,vec3(1.,.79,.27),clockGlow*gold*.39);
     gl_FragColor=vec4(ink,1.);
     #include <colorspace_fragment>
   }
@@ -218,6 +229,8 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
         rimEnabled: { value: 1 },
         sampling: { value: 0.79 },
         highlight: { value: 0 },
+        clockGlow: { value: 0 },
+        timeEcho: { value: 0 },
         palm: { value: new T.Vector4() },
         support: { value: new T.Vector4() },
         bounds: { value: new T.Vector4(0, 0, 256, 256) },
@@ -225,6 +238,7 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
       vertexShader,
       fragmentShader,
       side: T.DoubleSide,
+      alphaToCoverage: true,
       forceSinglePass: true,
     });
     const mesh = new T.Mesh(geometry, material);
@@ -236,6 +250,16 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
   sprite.name = "Crew cel";
   const palms = make();
   palms.name = "Crew palm occlusion";
+  const echo = id === "overclock" ? make() : undefined;
+  const echoOrigin = echo ? new T.Vector3() : undefined;
+  const echoOffset = echo ? new T.Vector3() : undefined;
+  let echoAge = -Infinity, rewindAt = -Infinity;
+  if (echo) {
+    echo.visible = false;
+    echo.material.transparent = true;
+    echo.material.depthWrite = false;
+    echo.material.alphaToCoverage = false;
+  }
   const wake = new ComicWake(root, profile.trail);
   const kit = mountComicKit(card);
   let muzzle: Pixel | undefined;
@@ -362,6 +386,7 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
       if (event === "celebrate") celebrate = 0.72;
       else if (event === "return" || event === "shadow-return") returnAt = age;
       else if (event === "finn-water") passive = 0.64;
+      else if (event === "time-rewind") { rewindAt = echoAge = age; }
       else if (event === "momentum" || event === "surge") burstPop = 0.38;
       else if (event === "shot" || event === "beam" || event === "bucket") {
         shot = 1;
@@ -388,6 +413,7 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
     dispose() {
       sprite.material.dispose();
       palms.material.dispose();
+      echo?.material.dispose();
       wake.dispose();
       ribbons?.dispose();
       shadowEcho?.material.dispose();
@@ -550,7 +576,8 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
       const turning = !preview && turn.elapsed < turnDuration && Boolean((equipmentClips ?? reviewAtlas.clips).turn);
       const travel = preview?.travel ?? (turning ? turn.from : sliding ? slideDirection : travelDirection);
       const entering = entryAge !== undefined && entryAge < 0.82 && !a.out;
-      const returning = !a.out && age - returnAt < 0.62;
+      const fasterReturn = a.clockwork?.action === "return";
+      const returning = !a.out && age - returnAt < (fasterReturn ? CREW.overclock.returnAnimation : .62);
       const pouring = equipment === "bucket" && age - bucketAt < 0.38;
       const poseAction = preview?.action ?? (realOut ? "none" : returning ? "return" :
         entering ? "entrance" : action === "skill" || action === "victory" ? action :
@@ -587,13 +614,14 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
         gait: clock.phase, gaitPeriod, baseAge: clock.age,
         elapsed: candidate.clock === "idle" || candidate.clock === "darkIdle" ? age : elapsed, cast,
         turnAge: turn.elapsed, entryAge: entryAge ?? 0, returnAge: age - returnAt,
-        pourAge: age - bucketAt, slide: a.slide,
+        pourAge: age - bucketAt, slide: a.slide, fasterReturn, fasterReload: a.clockwork?.action === "reload",
       });
       const phase = preview && debugPose.previewPhase !== null ? debugPose.previewPhase : timeline.phase;
       const shownFrame = import.meta.env.DEV && preview && debugPose.previewStep !== null
         ? candidate.indices[((debugPose.previewStep % candidate.indices.length) + candidate.indices.length) % candidate.indices.length]!
-        : frameIndex(candidate.indices, phase);
-      muzzle = !a.out && (equipment === "manual" || equipment === "bucket") ? reviewAtlas.muzzles[shownFrame] : undefined;
+        : frameIndex(candidate.indices, phase, candidate.clock);
+      muzzle = !a.out && (equipment === "manual" || equipment === "bucket" || id === "overclock" && equipment !== "hose")
+        ? reviewAtlas.muzzles[shownFrame] : undefined;
       flip = candidate.mirror;
       const grip = reviewAtlas.grips?.[shownFrame];
       if (grip) {
@@ -651,7 +679,7 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
         debugPose.actual = clock.base + "/" + action;
         debugPose.clock = candidate.clock;
         debugPose.fallback = candidate.fallback || (
-          poseAction === "pour" && candidate.clock !== "pour" ? "missing pour for locomotion" :
+          poseAction === "pour" && candidate.clock !== "pour" && !candidate.name.startsWith("pourSlide.") ? "missing pour for locomotion" :
           poseAction === "reload" && !candidate.name.startsWith("reload") && !candidate.name.startsWith("special.reload") ? "missing reload art" : "");
         debugPose.cycle = cycles;
         debugPose.clip = candidate.indices;
@@ -694,10 +722,31 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
       }
       uniforms.veil.value = veil;
       const since = (matchTime ?? age) - a.skill.aliveSince;
-      uniforms.rimBoost.value = 1 - T.MathUtils.smoothstep(since, 0.64, 1.1);
+      const watch = a.clockwork;
+      const timeGlow = a.out || !watch ? 0 : watch.action || watch.feedbackUntil > (matchTime ?? 0) ? 1 : watch.node ? .87 : watch.energy === 1 ? .54 : 0;
+      uniforms.clockGlow.value = timeGlow || (watch && !a.out ? watch.energy * .28 : 0);
+      if (echo && echoOrigin && echoOffset) {
+        const rewindTail = age - rewindAt < .19;
+        const residue = !a.out && !reduced && (rewindTail || (!!watch?.action && clock.speed > 3));
+        const sinceEcho = age - echoAge;
+        echo.visible = residue && sinceEcho < .16;
+        if (echo.visible) {
+          echo.position.copy(echoOrigin).sub(root.position).add(echoOffset);
+          echo.material.uniforms.timeEcho.value = (1 - sinceEcho / .16) * .49;
+        }
+        if (!rewindTail && (sinceEcho >= .11 || !residue)) {
+          echoAge = age;
+          echoOrigin.copy(root.position);
+          echoOffset.copy(sprite.position).addScaledVector(normal, -.036);
+          echo.quaternion.copy(sprite.quaternion);
+          echo.scale.copy(sprite.scale);
+          setFrame(echo, shownFrame);
+        }
+      }
+      uniforms.rimBoost.value = Math.max(timeGlow * .48, 1 - T.MathUtils.smoothstep(since, 0.64, 1.1));
       const highlight = Math.min(
         1,
-        passive * 0.73 + celebrate * 1.1 + burstPop * 1.3 + (burst ? 0.31 : 0),
+        passive * 0.73 + celebrate * 1.1 + burstPop * 1.3 + (burst ? 0.31 : 0) + timeGlow,
       );
       sprite.material.uniforms.highlight.value = highlight;
       sprite.material.uniforms.wet.value = a.wet / 100;
@@ -722,7 +771,7 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
         equipment === "hose" ? a.weapon : equipment,
         shot,
         aimSlope - lean,
-        active && !identity && equipment !== "hose" && equipment !== "bucket" && !!grip,
+        active && !identity && equipment !== "hose" && equipment !== "bucket" && !!grip && !(id === "overclock" && muzzle),
         pose.pack,
         chargeTilt,
         cursorTarget,
@@ -747,6 +796,7 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
         palms.material.uniforms.support.value.set(pose.support[0], pose.support[1], 12, 11);
         palms.material.uniforms.wet.value = a.wet / 100;
         palms.material.uniforms.highlight.value = highlight;
+        palms.material.uniforms.clockGlow.value = uniforms.clockGlow.value;
       }
       kit.goggles.visible = active && !rear && a.gear.has("goggles");
       kit.coat.visible = active && a.gear.has("coat");
@@ -777,7 +827,7 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
         root.position,
         camera,
         clock.speed,
-        moving && !a.out && (burst || reviveReady || passive > 0.46),
+        !a.out && ((moving && (burst || reviveReady || passive > 0.46)) || (!!watch?.action && clock.speed > 2)),
         reduced,
       );
       if (ribbons) {

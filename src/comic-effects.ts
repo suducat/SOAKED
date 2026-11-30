@@ -23,6 +23,7 @@ const names = [
   "rush-trace",
   "finn-wave",
   "shadow-wake",
+  "time-ticks",
   "show-rush",
   "show-finn",
   "show-snowball",
@@ -35,6 +36,7 @@ const skill: Record<CrewId, Ink> = {
   finn: "finn-wave",
   snowball: "snow",
   shadow: "shadow-wake",
+  overclock: "time-ticks",
 };
 
 export class ComicEffects {
@@ -105,6 +107,11 @@ export class ComicEffects {
   event(e: Event, a?: Actor, outlet?: T.Vector3) {
     const { x, z } = e,
       direction = e.angle ?? a?.angle ?? 0;
+    if (e.kind === "skill-overclock" || e.kind === "time-accelerate" || e.kind === "time-arrive" || e.kind === "time-rewind") {
+      const rewind = e.kind === "time-rewind";
+      this.emit("time-ticks", x, z, .66, rewind ? 2.05 : 2.6, rewind ? .23 : .4, rewind ? -.36 : .19);
+      return;
+    }
     if (a?.crew && e.kind === "skill-" + a.crew) {
       const facing = Math.cos(direction) < 0 ? Math.PI : 0;
       if (a.crew === "rush") {

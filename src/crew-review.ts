@@ -1,4 +1,4 @@
-import { LinearMipmapLinearFilter, SRGBColorSpace, type TextureLoader, type Texture } from "three";
+import { LinearMipmapLinearFilter, SRGBColorSpace, Texture, type TextureLoader } from "three";
 import { crewAtlas } from "./comic-assets.ts";
 import type { CrewId, Weapon } from "./config.ts";
 import type { Pixel } from "./comic-motion.ts";
@@ -28,6 +28,34 @@ const muzzles = import.meta.glob<(number[] | null)[]>(
   { import: "default" },
 );
 
+let decodeQueue = Promise.resolve();
+function decodeAtlas(blob: Blob) {
+  const bitmap = decodeQueue.then(() => createImageBitmap(blob, {
+    imageOrientation: "flipY", premultiplyAlpha: "none", colorSpaceConversion: "none",
+  }));
+  decodeQueue = bitmap.then(() => {}, () => {});
+  return bitmap;
+}
+
+async function loadAtlas(loader: TextureLoader, url: string) {
+  if (typeof createImageBitmap === "function") {
+    try {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`图片请求失败 ${response.status}`);
+      const image = await decodeAtlas(await response.blob());
+      const texture = new Texture(image);
+      texture.flipY = false;
+      texture.needsUpdate = true;
+      return texture;
+    } catch {
+      // Image loading still works when bitmap decode or the fetch protocol is unavailable.
+    }
+  }
+  const texture = await loader.loadAsync(url);
+  if (typeof texture.image.decode === "function") await texture.image.decode();
+  return texture;
+}
+
 export async function loadCrewReview(loader: TextureLoader, id: CrewId): Promise<CrewReview | undefined> {
   const path = `../assets/characters/review/${id}`;
   const loadClips = clips[`${path}-clips.json`];
@@ -37,7 +65,7 @@ export async function loadCrewReview(loader: TextureLoader, id: CrewId): Promise
   const [info, pins, loadedTexture] = await Promise.all([
     loadClips(),
     loadMuzzles(),
-    loader.loadAsync(atlasUrl),
+    loadAtlas(loader, atlasUrl),
   ]);
   const texture: Texture = loadedTexture;
   texture.colorSpace = SRGBColorSpace;
@@ -45,22 +73,9 @@ export async function loadCrewReview(loader: TextureLoader, id: CrewId): Promise
   texture.generateMipmaps = true;
   const source = texture.image as HTMLImageElement;
   if (source.width !== info.columns * info.cellSize[0] || source.height !== info.rows * info.cellSize[1]) {
+    if (typeof ImageBitmap === "function" && source instanceof ImageBitmap) source.close();
     texture.dispose();
     throw new Error(`角色图集尺寸与配置不符 ${id}`);
-  }
-  // Decode away from the first WebGL paint and hand the GPU a pre-oriented
-  // image. Browsers without this option keep the original loader image.
-  if (typeof createImageBitmap === "function") {
-    try {
-      texture.image = await createImageBitmap(source, {
-        imageOrientation: "flipY",
-        premultiplyAlpha: "none",
-        colorSpaceConversion: "none",
-      });
-      texture.flipY = false;
-    } catch {
-      await source.decode();
-    }
   }
   return { ...info, texture, muzzles: pins.map((p) => p ? [p[0]!, p[1]!] : undefined) };
 }

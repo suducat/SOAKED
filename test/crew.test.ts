@@ -194,6 +194,11 @@ test("小鲨水域速度提升 35%，离水、暴风雪和眩晕立即取消", (
   assert.equal(a.skill.inWater, false);
   m.zones.length = 0;
   tick(m);
+  assert.equal(a.skill.inWater, false);
+  Object.assign(a, { x: -5, z: -20 });
+  run(m, CREW.finn.waterCooldown);
+  Object.assign(a, { x: 1, z: -5.7 });
+  tick(m);
   assert.ok(a.skill.inWater);
   a.vx = a.vz = 0;
   a.skill.stun = m.time + 0.5;
@@ -246,7 +251,7 @@ test("雪球按实际位移充能；风暴有位移、限制爆发，在商店�
   assert.equal(b.skill.frost, 0);
 });
 
-test("六名成员与四种初始武器独立；AI 使用技能并正常完成全局", () => {
+test("七名成员与四种初始武器独立；AI 使用技能并正常完成全局", () => {
   for (const id of CREW_IDS) {
     const m = new Match(false, () => 0.53, true, id, "bucket");
     assert.equal(m.player.crew, id);
@@ -268,6 +273,30 @@ test("六名成员与四种初始武器独立；AI 使用技能并正常完成�
   }
   assert.ok(used > 0);
   assert.notEqual(m.winner, null);
+});
+
+test("小鲨离水立即退出形态，冷却期间反复入水无效，下一次有效入水重新触发", () => {
+  const { m, a } = setup("finn");
+  const enter = () => { Object.assign(a, { x: 0, z: -5.7 }); tick(m); };
+  const leave = () => { Object.assign(a, { x: -5, z: -20 }); tick(m); };
+  enter();
+  assert.ok(a.skill.inWater);
+  const cooldown = a.skill.waterReady;
+  assert.equal(cooldown - m.time, 5);
+  leave();
+  assert.equal(a.skill.inWater, false);
+  enter();
+  assert.equal(a.skill.inWater, false);
+  assert.equal(a.skill.waterReady, cooldown);
+  run(m, 5);
+  assert.equal(a.skill.inWater, false);
+  leave();
+  enter();
+  assert.ok(a.skill.inWater);
+  assert.equal(a.momentum, 0);
+  assert.equal(a.burstUntil, 0);
+  run(m, 5);
+  assert.ok(a.skill.inWater);
 });
 
 test("幻影留下标记，1.5 秒内渐隐，开火立即现身", () => {

@@ -144,7 +144,7 @@ def audit(actual=None):
             if weapon in ("electric", "charge"):
                 for key in ("idle", "aim", "jog", "run", "slide", "refill", "refillMoving", "reloadMoving"):
                     for entry in clips.get(key, {}).values():
-                        if any(str(i) not in info.get("grips", {}) for i in entry["frames"]):
+                        if any(str(i) not in info.get("grips", {}) and not pins[i] and i not in info.get("stowed", []) for i in entry["frames"]):
                             errors.append(f"{name}/{weapon}/{key}: missing grip data")
     actor = (ROOT / "src/comic-actor.ts").read_text()
     if 'crewImage(' in actor or '/poses.webp' in actor:

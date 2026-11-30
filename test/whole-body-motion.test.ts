@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SpriteTrigger, wholeBodyCel, type WholeBodyClips } from "../src/whole-body-motion.ts";
-import { TurnClock } from "../src/comic-motion.ts";
+import { TurnClock, turnDuration } from "../src/comic-motion.ts";
 
 const sample = {
   idle: { right: { frames: [0] } },
@@ -94,17 +94,17 @@ test("转身播放单次全身过渡，快速反复输入不会重置已播放�
   const clock = new TurnClock();
   clock.update(.016, "right", "left", true);
   const shown = [0];
-  for (let remaining = 3; remaining > 0; remaining--) {
-    clock.update(.042, "left", "right", true);
-    shown.push(clock.elapsed / .165);
+  for (const dt of [.04, .075, .02, .055]) {
+    clock.update(dt, "left", "right", true);
+    shown.push(clock.elapsed / turnDuration);
   }
   assert.deepEqual(shown.map((phase) => wholeBodyCel(clips, "turn", clock.from, clock.to, false, phase)?.frame),
-    [40, 41, 42, 43]);
+    [40, 41, 41, 42, 43]);
   assert.equal(wholeBodyCel(clips, "turn", "left", "right", false, .55)?.mirror, true);
   clock.update(.5, "right", "right", false);
   clock.update(.12, "left", "right", true);
   clock.update(.12, "right", "right", true);
-  assert.equal(wholeBodyCel(clips, "turn", clock.from, clock.to, false, clock.elapsed / .165)?.frame, 41);
+  assert.equal(wholeBodyCel(clips, "turn", clock.from, clock.to, false, clock.elapsed / turnDuration)?.frame, 41);
 });
 
 test("动画片段先确定，再选择对应时钟；滑铲不会借用站立泼水片段", async () => {

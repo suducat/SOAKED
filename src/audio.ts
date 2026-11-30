@@ -319,6 +319,7 @@ export class Sound {
               finn: [310, 480, 860],
               snowball: [260, 390, 660],
               shadow: [310, 575, 770],
+              overclock: [440, 660, 990],
             }[crew]
           : [520, 690, 880];
         tones.forEach((f, i) => this.drop(f, f * 1.18, 0.14, 0.13, 0.065 * i));
@@ -383,6 +384,7 @@ export class Sound {
               finn: [150, 490, 1000],
               snowball: [112, 300, 680],
               shadow: [152, 463, 807],
+              overclock: [330, 660, 1210],
             }[crew]
           : [170, 540, 970];
         this.spray(

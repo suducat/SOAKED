@@ -327,9 +327,8 @@ function preloadLoadout() {
   const initial = selected;
   void portrait?.decode().then(async () => {
     if (mode !== "crew" || !portrait.isConnected || selected !== initial) return;
-    const reserve = CREW_IDS[(CREW_IDS.indexOf(initial) + 1) % CREW_IDS.length];
     const { preloadMatchArt } = await loadViewModule();
-    if (mode === "crew") await preloadMatchArt(selectionTraining ? [initial, reserve] : CREW_IDS);
+    if (mode === "crew" && selected === initial) await preloadMatchArt([initial]);
   }).catch(() => {});
 }
 function announce(text: string, seconds = 1.7) {
@@ -523,14 +522,15 @@ function setupHUD() {
   <div class="timer"><strong id="clock"></strong><span id="match-type">水箱大战</span></div>
   <div class="team coral"><div><b>珊瑚 <i aria-hidden="true">✦</i></b><strong id="score1"></strong></div><div class="meter"><i id="fill1"></i></div></div></header>
   <section class="status match-vitals" aria-label="湿透与连击">
-    <div class="wet-label"><span><i aria-hidden="true">◒</i> 湿透值</span><b id="wet-value"></b></div>
-    <div class="vitals-meter wet"><i id="wet-meter"></i></div>
-    <div class="momentum-label"><i aria-hidden="true">ϟ</i><span id="momentum-status"></span><span id="momentum-value"></span></div>
-    <div class="vitals-meter momentum"><i id="momentum-meter"></i></div>
+    <div class="hud-liquid"><div class="wet-label"><span><i aria-hidden="true">◒</i> 湿透值</span><b id="wet-value"></b></div>
+    <div class="vitals-meter wet"><i id="wet-meter"></i></div></div>
+    <div class="hud-combo"><div class="momentum-label"><i aria-hidden="true">ϟ</i><span id="momentum-status"></span><span id="momentum-value"></span></div>
+    <div class="vitals-meter momentum"><i id="momentum-meter"></i></div></div>
   </section>
   <aside id="crew-hud" class="crew-hud match-skill">
     <div class="skill-dial"><img id="crew-hud-portrait" alt=""><i id="crew-hud-icon" aria-hidden="true"></i><strong id="crew-hud-seconds"></strong></div>
-    <div class="skill-copy"><strong id="crew-hud-name"></strong><span id="crew-hud-state"></span><small id="crew-hud-passive" hidden></small></div>
+    <div class="skill-copy"><strong id="crew-hud-name"></strong><span id="crew-hud-state"></span><small id="crew-hud-passive" hidden></small>
+      <div id="crew-hud-watch" class="hud-watch" hidden><i aria-hidden="true"></i><small id="crew-hud-watch-label"></small></div></div>
   </aside>
   <section class="kit match-kit" aria-label="水具与道具">
     <img id="hud-weapon-art" alt="" hidden>
@@ -551,6 +551,7 @@ const fillMeter = (id: string, ratio: number) => {
   if (el.style.getPropertyValue("--fraction") !== size) el.style.setProperty("--fraction", size);
 };
 let steamHudUntil = 0;
+const timeLabels = { return: "回场加速", reload: "装弹加速", shoot: "喷射加速", charge: "蓄力加速", slide: "滑铲加速", run: "疾跑加速" };
 const width = (id: string, n: number) => {
   const el = get(id);
   const size = n + "%";
@@ -601,7 +602,18 @@ function paintHUD() {
     write("crew-hud-seconds", seconds ? String(Math.ceil(seconds)) : "");
     write("crew-hud-state", issue && issue !== "冷却中" ? issue : issue || (touchMode ? "技能键" : "右键 · 就绪"));
     fillMeter("crew-hud", 1 - Math.min(1, seconds / c.cooldown));
-    const passive = a.crew === "finn" && finnSwimming(a, match.time) ? "≋ 水域疾游" :
+    const watch = a.clockwork;
+    get("crew-hud-watch").hidden = !watch;
+    if (watch) {
+      const node = watch.node ? Math.max(0, watch.node.until - match.time) : 0;
+      fillMeter("crew-hud-watch", watch.energy);
+      const accelerated = watch.action ?? (watch.feedbackUntil > match.time ? watch.recent : undefined);
+      const status = accelerated ? timeLabels[accelerated] : watch.energy === 1 ? "腕表就绪" : "腕表充能";
+      write("crew-hud-watch-label", node ? `${status} · ${Math.ceil(node)}s` : status);
+      get("crew-hud-watch").classList.toggle("charged", watch.energy === 1 || !!accelerated || node > 0);
+    }
+    const waterTime = Math.max(0, a.skill.waterReady - match.time);
+    const passive = a.crew === "finn" ? finnSwimming(a, match.time) ? "≋ 水域疾游" : waterTime ? `≋ 冷却 ${Math.ceil(waterTime)}s` : "≋ 入水就绪" :
       a.crew === "pulse" && a.skill.shield ? "⬡ 护盾 " + Math.ceil(a.skill.shield) :
       a.crew === "rush" && a.skill.swift > match.time ? "➤ 逆浪疾行" :
       a.crew === "shadow" && shadowReady(a, match.time) ? "∞ 影返就绪" :
@@ -887,6 +899,7 @@ function onEvent(e: Event) {
     if (e.kind === "shield-break") announce("护盾耗尽", 0.9);
     if (e.kind === "rush-swift") announce(c.passive, 0.7);
     if (e.kind === "finn-water") announce(c.passive, 1);
+    if (e.kind === "time-arrive") announce("已回到时间节点", 1);
   }
   if (e.owner === 0 && e.kind === "fill-end") announce("补给完成");
   if (e.owner === 0 && e.kind === "empty") announce("水量不足 · 到水源按 R");
