@@ -1,7 +1,7 @@
 import { avatar, poseAvatar, type Avatar } from "./character.ts";
 import { prepareComic, setComicMultisampling } from "./comic-actor.ts";
 import { prepareArenaTextures } from "./arena-textures.ts";
-import type { LoadingStep } from "./loading-scene.ts";
+import type { LoadingProgress, LoadingStep } from "./loading-scene.ts";
 import { prepareEquipment } from "./comic-grip.ts";
 import { ComicEffects } from "./comic-effects.ts";
 import * as T from "three";
@@ -439,39 +439,59 @@ export class View {
   }
   private uploaded = new WeakMap<T.Texture, number>();
 
-  async warmMatch(match: Match, report: (step: LoadingStep) => void, begin: (...steps: LoadingStep[]) => void) {
-    const crews = new Set(match.actors.map((actor) => actor.crew ?? "rush"));
-    const ready = async <T>(step: LoadingStep, task: Promise<T>) => {
-      const result = await task;
-      report(step);
-      return result;
+  async warmMatch(
+    match: Match,
+    report: (step: LoadingStep, count?: LoadingProgress) => void,
+    begin: (...steps: LoadingStep[]) => void,
+    active: () => boolean,
+  ) {
+    const crews = [...new Set(match.actors.map(actor => actor.crew ?? "rush"))];
+    const crewCount = crews.length;
+    const uploadCount = crewCount + 1;
+    let next = 0;
+    let decoded = 0;
+    let uploaded = 0;
+    begin("crew", "equipment", "effects", "gpu");
+    report("crew", { done: 0, total: crewCount });
+    report("gpu", { done: 0, total: uploadCount });
+
+    const upload = (texture: T.Texture) => {
+      if (this.uploaded.get(texture) === texture.version) return;
+      this.renderer.initTexture(texture);
+      this.uploaded.set(texture, texture.version);
     };
-    begin("crew", "equipment", "effects");
-    const [atlases, gear, effects] = await Promise.all([
-      ready("crew", Promise.all(Array.from(crews, prepareComic))),
-      ready("equipment", Promise.all((["manual", "electric", "charge", "bucket", "goggles", "coat"] as const).map(prepareEquipment))),
-      ready("effects", prepareArenaTextures()),
-    ]);
-    begin("gpu");
-    for (const atlas of atlases) {
-      const limit = this.renderer.capabilities.maxTextureSize;
-      const image = atlas.image as HTMLImageElement;
-      if (Math.max(image.width, image.height) > limit)
-        throw new Error("角色图集超过当前设备支持的纹理尺寸");
-    }
-    for (const texture of atlases) {
-      if (this.uploaded.get(texture) === texture.version) continue;
-      // Large level-zero uploads and mip generation are deliberately separated by paints.
-      await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
-      this.renderer.initTexture(texture);
-      this.uploaded.set(texture, texture.version);
-    }
-    for (const texture of [...gear, ...effects]) {
-      if (this.uploaded.get(texture) === texture.version) continue;
-      this.renderer.initTexture(texture);
-      this.uploaded.set(texture, texture.version);
-    }
-    report("gpu");
+    const prepareCrew = async () => {
+      while (active() && next < crewCount) {
+        const texture = await prepareComic(crews[next++]!);
+        if (!active()) return;
+        report("crew", { done: ++decoded, total: crewCount });
+        const { width, height } = texture.image as ImageBitmap | HTMLImageElement;
+        if (Math.max(width, height) > this.renderer.capabilities.maxTextureSize)
+          throw new Error("角色图集超过当前设备支持的纹理尺寸");
+        if (this.uploaded.get(texture) !== texture.version) {
+          // Let the browser paint progress between large mipmap uploads, even after a tab switch.
+          await new Promise<void>(resolve => setTimeout(resolve, 0));
+          if (!active()) return;
+          upload(texture);
+        }
+        report("gpu", { done: ++uploaded, total: uploadCount });
+      }
+    };
+    const prepareOtherTextures = async () => {
+      const ready = async (step: LoadingStep, task: Promise<T.Texture[]>) => {
+        const textures = await task;
+        if (active()) report(step);
+        return textures;
+      };
+      const [gear, effects] = await Promise.all([
+        ready("equipment", Promise.all((["manual", "electric", "charge", "bucket", "goggles", "coat"] as const).map(prepareEquipment))),
+        ready("effects", prepareArenaTextures()),
+      ]);
+      if (!active()) return;
+      for (const texture of [...gear, ...effects]) upload(texture);
+      report("gpu", { done: ++uploaded, total: uploadCount });
+    };
+    await Promise.all([prepareOtherTextures(), ...Array.from({ length: Math.min(3, crewCount) }, prepareCrew)]);
   }
   get animationDebug() {
     return import.meta.env.DEV ? this.avatars[0]?.comic?.debug : undefined;

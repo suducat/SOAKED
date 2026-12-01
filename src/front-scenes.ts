@@ -82,7 +82,7 @@ export function loadoutScene(member: CrewId, weapon: Weapon, training: boolean) 
   </section>`;
 }
 
-export function switchLoadoutMember(overlay: HTMLElement, id: CrewId, onReady: () => void) {
+export function switchLoadoutMember(overlay: HTMLElement, id: CrewId) {
   const screen = overlay.querySelector<HTMLElement>(".front-loadout");
   if (!screen) return;
   screen.dataset.requestedMember = id;
@@ -117,10 +117,7 @@ export function switchLoadoutMember(overlay: HTMLElement, id: CrewId, onReady: (
     screen.style.setProperty("--crew-light", light);
     screen.dataset.member = id;
     screen.querySelector(".front-details")!.innerHTML = skillDetails(id);
-    if (scene.lastElementChild?.getAttribute("data-scene") === id) {
-      onReady();
-      return;
-    }
+    if (scene.lastElementChild?.getAttribute("data-scene") === id) return;
     while (scene.children.length > 1) {
       // A quick A → B → A may already have this exact element in the DOM.
       const oldest = scene.firstElementChild!;
@@ -128,12 +125,10 @@ export function switchLoadoutMember(overlay: HTMLElement, id: CrewId, onReady: (
     }
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
       scene.replaceChildren(next);
-      onReady();
       return;
     }
     const prior = scene.lastElementChild;
     scene.append(next);
-    onReady();
     const reveal = next.animate([{ opacity: 0 }, { opacity: 1 }], {
       duration: 185,
       easing: "ease-out",

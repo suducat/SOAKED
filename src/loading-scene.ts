@@ -16,7 +16,7 @@ const gallery = [
 export const loadingSteps = {
   engine: { weight: 10, label: "正在启动竞技场" },
   map: { weight: 20, label: "正在搭建水上乐园" },
-  crew: { weight: 29, label: "正在解码角色动画" },
+  crew: { weight: 29, label: "正在下载和解码角色动画" },
   equipment: { weight: 8, label: "正在准备水具" },
   effects: { weight: 10, label: "正在加载场景与水花纹理" },
   sound: { weight: 3, label: "正在准备音效" },
@@ -24,6 +24,7 @@ export const loadingSteps = {
   scene: { weight: 7, label: "正在布置比赛" },
 } as const;
 export type LoadingStep = keyof typeof loadingSteps;
+export type LoadingProgress = { done: number; total: number };
 const steps = Object.keys(loadingSteps) as LoadingStep[];
 
 let previous = "";
@@ -49,13 +50,14 @@ export function createLoadingScene(reduced: boolean) {
       <div class="loading-actions" hidden><button type="button" data-action="crew-confirm">重试</button><button type="button" data-action="crew-back">返回</button></div>
     </div>`;
   const image = screen.querySelector("img")!;
-  image.fetchPriority = "high";
+  image.fetchPriority = "low";
   image.addEventListener("load", () => { seen.add(art.file); screen.dataset.ready = "true"; }, { once: true });
   image.src = urls[`../assets/loading/${art.file}.webp`]!;
   const status = screen.querySelector("p")!;
   const bar = screen.querySelector<HTMLElement>(".loading-water")!;
   const output = screen.querySelector("output")!;
   const complete = new Set<LoadingStep>();
+  const counts = new Map<LoadingStep, LoadingProgress>();
   const began = new Map<LoadingStep, number>();
   const started = performance.now();
   began.set("sound", started);
@@ -68,17 +70,27 @@ export function createLoadingScene(reduced: boolean) {
       const now = performance.now();
       for (const item of items) began.set(item, now);
     },
-    report(step: LoadingStep, current?: LoadingStep) {
+    report(step: LoadingStep, count?: LoadingProgress) {
       if (complete.has(step)) return;
+      if (count) counts.set(step, count);
       const now = performance.now();
-      timeline.push({step, milliseconds: Math.round(now - (began.get(step) ?? started)), completedAt: Math.round(now - started)});
-      if (step === "scene") {
-        performance.measure("SOAKED loading", { start: started, end: now, detail: { stages: timeline, artwork: art.file } });
+      if (!count || count.done >= count.total) {
+        timeline.push({step, milliseconds: Math.round(now - (began.get(step) ?? started)), completedAt: Math.round(now - started)});
+        complete.add(step);
+        if (step === "scene") {
+          performance.measure("SOAKED loading", { start: started, end: now, detail: { stages: timeline, artwork: art.file } });
+        }
       }
-      complete.add(step);
-      const progress = [...complete].reduce((total, item) => total + loadingSteps[item].weight, 0);
-      const waiting = current ?? steps.find((item) => !complete.has(item));
-      status.textContent = waiting ? loadingSteps[waiting].label : "准备就绪";
+      const progress = Math.round(steps.reduce((total, item) => {
+        const partial = counts.get(item);
+        const fraction = complete.has(item) ? 1 : partial ? partial.done / partial.total : 0;
+        return total + loadingSteps[item].weight * fraction;
+      }, 0));
+      const waiting = steps.find((item) => !complete.has(item));
+      const remaining = waiting && counts.get(waiting);
+      status.textContent = waiting
+        ? loadingSteps[waiting].label + (remaining ? `（${remaining.done}/${remaining.total}）` : "")
+        : "准备就绪";
       bar.setAttribute("aria-valuenow", String(progress));
       bar.style.setProperty("--progress", String(progress / 100));
       output.value = `${progress}%`;

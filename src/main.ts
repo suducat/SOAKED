@@ -1,5 +1,5 @@
 import "./match-hud.css";
-import { createLoadingScene, type LoadingStep } from "./loading-scene.ts";
+import { createLoadingScene, type LoadingProgress, type LoadingStep } from "./loading-scene.ts";
 import { scenePortrait as crewPortrait } from "./scene-art.ts";
 import { equipmentImage } from "./equipment-image.ts";
 import "./style.css";
@@ -253,37 +253,42 @@ async function start(training: boolean) {
   sound.init();
   go("loading");
   const active = () => loading === sequence && mode === "loading";
-  const report = (step: LoadingStep) => { if (active()) sequence.report(step); };
-  report("sound");
   const nextMatch = new Match(training, Math.random, true, selected, selectedWeapon);
   let timer = 0;
+  let resetTimeout = () => {};
+  const watchdog = new Promise<never>((_, reject) => {
+    resetTimeout = () => {
+      clearTimeout(timer);
+      timer = window.setTimeout(() => reject(new Error("竞技场资源加载超时，请重试。")), 55000);
+    };
+  });
+  const report = (step: LoadingStep, count?: LoadingProgress) => {
+    if (!active()) return;
+    sequence.report(step, count);
+    resetTimeout();
+  };
+  report("sound");
   try {
     const prepare = async () => {
-      // Yield a paint before synchronous scene construction on a cold entry.
       const [{ View }] = await Promise.all([
         loadViewModule(),
-        new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+        new Promise<void>(resolve => setTimeout(resolve, 0)),
       ]);
       if (!active()) return;
-      sequence.report("engine", "map");
+      report("engine");
       sequence.begin("map");
       if (!view) {
         view = new View(canvas, get("world"));
         syncSettings();
       }
-      sequence.report("map", "crew");
-      await view.warmMatch(nextMatch, report, (...steps) => sequence.begin(...steps));
+      report("map");
+      await view.warmMatch(nextMatch, report, (...steps) => sequence.begin(...steps), active);
       if (active()) {
         sequence.begin("scene");
         view.attach(nextMatch);
       }
     };
-    await Promise.race([
-      prepare(),
-      new Promise<never>((_, reject) => {
-        timer = window.setTimeout(() => reject(new Error("竞技场资源加载超时。")), 30000);
-      }),
-    ]);
+    await Promise.race([prepare(), watchdog]);
     if (!active()) return;
   } catch (error) {
     if (!active()) return;
@@ -332,14 +337,9 @@ function selectMember(training: boolean) {
 }
 
 function preloadLoadout() {
-  const portrait = overlay.querySelector<HTMLImageElement>(".front-loadout .front-art");
   const initial = selected;
-  if (!portrait) return;
-  const loaded = portrait.complete && portrait.naturalWidth > 0 ? Promise.resolve() : portrait.decode();
-  void loaded.then(async () => {
-    if (mode !== "crew" || !portrait.isConnected || selected !== initial) return;
-    const { preloadMatchArt } = await loadViewModule();
-    if (mode === "crew" && selected === initial) await preloadMatchArt([initial]);
+  void loadViewModule().then(({ preloadMatchArt }) => {
+    if (mode === "crew" && selected === initial) return preloadMatchArt([initial]);
   }).catch(() => {});
 }
 function announce(text: string, seconds = 1.7) {
@@ -1002,7 +1002,8 @@ overlay.addEventListener("click", (e) => {
     case "crew-member":
       if (selected !== b.dataset.id) {
         selected = b.dataset.id as CrewId;
-        switchLoadoutMember(overlay, selected, preloadLoadout);
+        switchLoadoutMember(overlay, selected);
+        preloadLoadout();
       }
       break;
     case "crew-weapon":

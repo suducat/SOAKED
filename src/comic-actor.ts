@@ -21,7 +21,6 @@ import type { CrewReview } from "./crew-review.ts";
 import profiles from "../assets/characters/rendering.json";
 import type { GripFrame } from "./comic-grip.ts";
 
-const sampler = new T.TextureLoader();
 const characterSampling = .63;
 let multisampling = true;
 export function setComicMultisampling(enabled: boolean) { multisampling = enabled; }
@@ -31,7 +30,7 @@ function warmReview(id: CrewId) {
   let pending = reviewPending.get(id);
   if (!pending) {
     pending = import("./crew-review.ts").then(async ({ loadCrewReview }) => {
-      const review = await loadCrewReview(sampler, id);
+      const review = await loadCrewReview(id);
       if (!review) throw new Error(`缺少角色图集 ${id}`);
       reviews.set(id, review);
     }).catch((error: unknown) => {
@@ -45,8 +44,8 @@ function warmReview(id: CrewId) {
 export async function prepareComic(id: CrewId) {
   try {
     await warmReview(id);
-  } catch {
-    await warmReview(id);
+  } catch (error) {
+    throw new Error(`${CREW[id].name}的动画加载失败，请重试。`, { cause: error });
   }
   return reviews.get(id)!.texture;
 }
