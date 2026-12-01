@@ -509,14 +509,6 @@ body[data-mode="shop"] .deck {
   height: auto;
   mask-image: none;
 }
-.lobby-artwork::before {
-  content: "";
-  grid-area: 1 / 1;
-  position: absolute;
-  inset: -12px;
-  background: url("../assets/park/loadout-park.webp") 48% center / cover no-repeat;
-  filter: saturate(1.12);
-}
 .front-lobby::before {
   background: linear-gradient(90deg, #072f60da, #0a4b819e 20%, #14669b30 43%, transparent 61%),
     linear-gradient(0deg, #0977aa8a, transparent 22%);
@@ -525,11 +517,6 @@ body[data-mode="shop"] .deck {
   object-fit: cover;
   object-position: 58% 44%;
   animation: lobby-drift 24s ease-in-out infinite alternate;
-}
-.front-lobby .front-art[data-new-lobby] {
-  object-fit: contain;
-  object-position: right center;
-  mask-image: linear-gradient(90deg, transparent max(0px, 100% - 100dvh), #000 max(10%, 100% - 92dvh));
 }
 @keyframes lobby-drift { from { transform: scale(1.008); } to { transform: scale(1.035) translate(-.4%, .35%); } }
 .front-navigation h1 { font-size: clamp(3rem, 8vw, 8.2rem); }
@@ -572,10 +559,7 @@ body[data-mode="shop"] .deck {
   .front-lobby::before {
     background: linear-gradient(0deg, #073d6de8, #1366869c 30%, transparent 63%);
   }
-  .front-lobby .front-art[data-new-lobby] {
-    object-position: center top;
-    mask-image: linear-gradient(#000 0 min(76vw, 47dvh), transparent min(105vw, 70dvh));
-  }
+  .front-lobby .front-art { object-position: 54% center; }
   .front-navigation nav { grid-template-columns: repeat(3, minmax(0, 1fr)); justify-items: stretch; }
   .front-navigation .front-link { min-width: 0; padding: .5em .48em; }
   .front-lobby .front-launch { margin-bottom: 5px; }

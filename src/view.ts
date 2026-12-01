@@ -410,7 +410,7 @@ export class View {
     const next = clamp(
       this.resolution + change,
       this.quality === "high" ? (this.software ? .70 : .88) :
-        this.software ? .42 : this.quality === "low" ? .61 : .71,
+        this.software ? .49 : this.quality === "low" ? .64 : .75,
       this.scaleLimit,
     );
     if (Math.abs(next - this.resolution) >= 0.006) {
@@ -571,7 +571,7 @@ export class View {
     );
     this.markers.classList.toggle(
       "burst-smear",
-      this.motionBlur && (burst || swift),
+      !this.constrained && this.motionBlur && (burst || swift),
     );
     if (streakStrength !== this.speedFade) {
       this.markers.style.setProperty("--speed-fade", String(streakStrength));
@@ -873,7 +873,7 @@ export class View {
     const time = this.clock;
     this.water.animate(
       time * this.effects,
-      this.constrained && this.quality !== "high",
+      this.constrained,
     );
     const p = match?.player;
     this.beamOwners.clear();
@@ -929,7 +929,7 @@ export class View {
         winner,
         this.camera,
         !!match?.surge,
-        !this.speedLines || (this.constrained && i !== 0),
+        !this.speedLines || this.constrained,
         i === 0 && cursor
           ? this.weaponAim.set(cursor.x, 1.06, cursor.z)
           : undefined,
@@ -960,8 +960,14 @@ export class View {
             Math.atan2(-a.vz, -a.vx),
           );
         }
-        if (
-          (speed > R.baseSpeed * 1.12 ||
+        const timeRun = a.clockwork?.action === "run";
+        const timeSlide = a.clockwork?.action === "slide";
+        if (a.slide && time > (this.trailAt[i] ?? 0)) {
+          this.trailAt[i] = time + (this.constrained ? .21 : .12);
+          this.feedback.trail(a, .82, timeSlide ? 0xffe486 : 0xe5f7ff);
+        } else if (
+          !a.slide && (speed > R.baseSpeed * 1.12 ||
+            (timeRun && speed > 4) ||
             ((a.burstUntil > (match?.time ?? 0) ||
               a.skill.swift > (match?.time ?? 0)) &&
               speed > 2)) &&
@@ -969,24 +975,16 @@ export class View {
         ) {
           const swift = a.skill.swift > (match?.time ?? 0);
           this.trailAt[i] =
-            time + (this.constrained && i > 0 ? 0.24 : swift ? 0.074 : 0.12);
+            time + (this.constrained ? .24 : timeRun ? .16 : swift ? .074 : .12);
           this.feedback.trail(
             a,
             0.75 + speed * 0.035,
-            swift
+            timeRun ? 0xffe996 : swift
               ? 0x6effcf
               : a.boost || match?.surge || a.burstUntil > (match?.time ?? 0)
                 ? 0xe4fa79
                 : 0xd5ebe6,
           );
-        }
-        if (a.slide && time > (this.trailAt[i] ?? 0)) {
-          const timeSlide = a.clockwork?.action === "slide";
-          this.trailAt[i] = time + (timeSlide ? .06 : .095);
-          this.feedback.trail(a, timeSlide ? 1.25 : .82, timeSlide ? 0xffe486 : 0xe5f7ff);
-        } else if (a.clockwork?.action === "run" && speed > 4 && time > (this.trailAt[i] ?? 0)) {
-          this.trailAt[i] = time + .105;
-          this.feedback.trail(a, .90, 0xffe996);
         }
         if (
           a.crew === "snowball" &&
@@ -1091,6 +1089,8 @@ export class View {
           this.suction.instanceColor.needsUpdate = true;
       }
       if (
+        !this.constrained &&
+        p.clockwork?.action !== "run" && p.clockwork?.action !== "slide" &&
         this.motionBlur &&
         this.dynamicCamera &&
         (!this.avatars[0].comic ||

@@ -1243,7 +1243,8 @@ export class Match {
     if (a.skill.swift > this.time) speed *= CREW.rush.speed;
     if (veiled) speed *= CREW.shadow.speed;
     if (shadowReady(a, this.time)) speed *= CREW.shadow.readySpeed;
-    if (c?.action === "run") speed *= timing.runMultiplier;
+    const timeRun = c?.action === "run";
+    if (timeRun) speed += Math.min(speed, R.baseSpeed) * (timing.runMultiplier - 1);
     const charging =
       a.weapon === "charge" &&
       a.hose < 0 &&
@@ -1257,7 +1258,7 @@ export class Match {
     if (charging && !i.release) speed *= R.chargeMoveFactor;
     const frostFactor = 1 - CREW.snowball.maxSlow * a.skill.frost;
     speed *= frostFactor;
-    speed = Math.min(speed, R.speedLimit * (c?.action === "run" ? timing.runSpeedLimit : 1));
+    speed = Math.min(speed, R.speedLimit);
     const inputScale = speed / Math.max(1, moving);
     let tx = i.x * inputScale,
       tz = i.z * inputScale;
@@ -1270,7 +1271,7 @@ export class Match {
         (this.surge ? 1.15 : 1);
       const fasterSlide = c?.action === "slide";
       if (fasterSlide) speed *= timing.slideMultiplier;
-      speed = Math.min(speed, R.speedLimit * (fasterSlide ? 1.5 : 1.18)) * frostFactor;
+      speed = Math.min(speed, R.speedLimit * 1.18) * frostFactor;
       a.slide = Math.max(0, a.slide - dt / (fasterSlide ? timing.slideFactor : 1));
       tx = Math.cos(a.slideAngle) * speed;
       tz = Math.sin(a.slideAngle) * speed;
@@ -1294,6 +1295,13 @@ export class Match {
         Math.exp(-(moving ? R.acceleration * inertia : R.deceleration) * dt);
       a.vx += (tx - a.vx) * rate;
       a.vz += (tz - a.vz) * rate;
+      if (timeRun) {
+        const actual = Math.hypot(a.vx, a.vz);
+        if (actual > R.speedLimit) {
+          a.vx *= R.speedLimit / actual;
+          a.vz *= R.speedLimit / actual;
+        }
+      }
     }
     const previousX = a.x,
       previousZ = a.z;

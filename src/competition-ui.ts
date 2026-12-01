@@ -175,11 +175,10 @@ export function resultScene(match: Match) {
   const art = a.crew && (match.winner === "draw" ? sceneArt(a.crew) : resultArt(a.crew, won));
   const contribution = match.scores[a.team] ? Math.round(100 * stats.goal / match.scores[a.team]) : 0;
   const moments = (Object.keys(stats.highlights) as Highlight[]).sort((left, right) => HIGHLIGHTS[right].priority - HIGHLIGHTS[left].priority).slice(0, 3);
-  const wideArt = a.crew === "overclock" || outcome === "DRAW";
-  return `<section class="final-panel" data-outcome="${outcome}" aria-labelledby="result-title" ${wideArt ? "data-wide-art" : ""}>
-    ${art ? `<img class="final-artwork" src="${art}" alt="">` : ""}
+  return `<section class="final-panel" data-outcome="${outcome}" aria-labelledby="result-title">
     <div class="final-stage">
       <div class="final-brand">SOAKED<span>!</span><small>水箱大战</small></div>
+      ${art ? `<img class="final-artwork" src="${art}" alt="">` : ""}
       <h1 id="result-title">${outcome}</h1>
     </div>
     <div class="final-summary">

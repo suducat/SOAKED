@@ -237,3 +237,32 @@ test("进行中的装水可在腕表就绪时进入超频，出水立即结束",
   assert.equal(a.fill, false);
   assert.equal(clock.action, undefined);
 });
+
+test("超频跑步叠加其他加速时不会突破移速上限，也会收住继承的超速", () => {
+  const { match, a, clock, tick } = setup();
+  match.surge = true;
+  clock.energy = 1;
+  clock.run = c.runThreshold;
+  a.boost = 2;
+  a.burstUntil = 2;
+  a.vx = RULES.speedLimit * 1.4;
+  for (let i = 0; i < 12; i++) {
+    const x = a.x;
+    tick({ x: 1 });
+    assert.equal(clock.action, "run");
+    assert.ok(Math.hypot(a.vx, a.vz) <= RULES.speedLimit + 1e-8);
+    assert.ok(a.x - x <= RULES.speedLimit * dt + 1e-8);
+  }
+});
+
+test("超频滑铲保留加成，叠加肥皂和爆发时与普通滑铲共用上限", () => {
+  const { match, a, clock, tick } = setup();
+  match.surge = true;
+  a.boost = 2;
+  clock.energy = 1;
+  const x = a.x;
+  tick({ x: 1, slide: true });
+  assert.equal(clock.action, "slide");
+  assert.ok(a.x > x);
+  assert.ok(Math.hypot(a.vx, a.vz) <= RULES.speedLimit * 1.18 + 1e-8);
+});
