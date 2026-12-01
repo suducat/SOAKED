@@ -1188,20 +1188,16 @@ export class View {
     }
     this.nozzles.length = 0;
     this.activeNozzles.fill(undefined);
-    for (const actor of match?.actors ?? []) {
-      if (
-        !this.avatars[actor.id]?.root.visible ||
-        (!actor.shot && !this.beamOwners.has(actor.id))
-      )
-        continue;
-      let cached = this.muzzleCache.get(actor.id);
+    // Continuous beams track the hands. Discrete shots keep their launch outlet.
+    for (const id of this.beamOwners) {
+      const avatar = this.avatars[id];
+      if (!avatar?.root.visible || match.actors[id].hose >= 0) continue;
+      let cached = this.muzzleCache.get(id);
       if (!cached) {
         cached = new T.Vector3();
-        this.muzzleCache.set(actor.id, cached);
+        this.muzzleCache.set(id, cached);
       }
-      if (actor.hose < 0)
-        this.activeNozzles[actor.id] =
-          this.avatars[actor.id]?.comic?.nozzle(cached);
+      this.activeNozzles[id] = avatar.comic?.nozzle(cached);
     }
     if (import.meta.env.DEV && this.debugOutlet) {
       const hose = match && match.player.hose >= 0 ? HOSES[match.player.hose] : undefined;
@@ -1209,7 +1205,7 @@ export class View {
         this.avatars[0]?.comic?.nozzle(this.debugOutlet.position);
       this.debugOutlet.visible = Boolean(this.debugOutlet.userData.enabled && anchor);
     }
-    this.feedback.render(paused ? 0 : dt, match, blend, this.activeNozzles, this.shotOutlets);
+    this.feedback.render(paused ? 0 : dt, match, this.viewFrustum, blend, this.activeNozzles, this.shotOutlets);
     if (this.shotOutlets.size) {
       this.liveOutlets.clear();
       if (match) for (const shot of match.shots)

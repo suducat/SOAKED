@@ -362,6 +362,7 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
     inkX = 1,
     inkY = 1,
     refill = 0;
+  let spriteFrame = -1, spriteMirror = false;
   const setFrame = (
     mesh: typeof sprite,
     index: number,
@@ -695,7 +696,11 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
           (candidate && moving ? 0 : Math.max(-0.11, Math.min(0.11, -rotation * 0.12))),
         dt,
       );
-      setFrame(sprite, shownFrame);
+      if (shownFrame !== spriteFrame || flip !== spriteMirror) {
+        setFrame(sprite, shownFrame);
+        spriteFrame = shownFrame;
+        spriteMirror = flip;
+      }
       if (import.meta.env.DEV) {
         debugPose.equipment = equipment;
         debugPose.state = base;
