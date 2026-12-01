@@ -25,7 +25,7 @@ export function lobbyScene() {
   const nav = (id: keyof typeof menuIcons, text: string) =>
     `<button type="button" class="${id === "start" ? "front-launch" : "front-link"}" data-action="${id}"><i aria-hidden="true">${menuIcons[id]}</i><span>${text}</span></button>`;
   return `<section class="front-screen front-lobby">
-    <div class="front-artwork" aria-hidden="true">${artwork("lobby")}</div>
+    <div class="front-artwork lobby-artwork" aria-hidden="true">${artwork("lobby")}</div>
     <div class="lobby-settings">${nav("settings", "设置")}</div>
     <main class="front-navigation">
       <h1>${logo}</h1>

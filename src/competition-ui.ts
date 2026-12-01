@@ -1,10 +1,16 @@
 import { CREW, CREW_IDS, ECONOMY, GADGETS, GEAR, GEAR_IDS, RULES as R, TEAMS, WEAPONS, gearBenefit, type Gadget, type Gear, type Weapon } from "./config.ts";
 import { cardArt } from "./card-art.ts";
 import { equipmentImage } from "./equipment-image.ts";
-import { resultArt, sceneArt, scenePortrait } from "./scene-art.ts";
+import { resultArt, rosterArt, sceneArt, scenePortrait } from "./scene-art.ts";
 import { gearLevel } from "./shop.ts";
 import { HIGHLIGHTS, type Highlight } from "./highlights.ts";
 import type { Match } from "./game.ts";
+import moveArt from "../assets/guide/move.webp?url";
+import aimArt from "../assets/guide/aim.webp?url";
+import slideArt from "../assets/guide/slide.webp?url";
+import skillArt from "../assets/guide/skill.webp?url";
+import refillArt from "../assets/guide/refill.webp?url";
+import tanksArt from "../assets/guide/tanks.webp?url";
 import "./competition-ui.css";
 
 const button = (text: string, action: string, value?: string, active?: boolean) =>
@@ -66,21 +72,38 @@ export function labScene(category: Category, selection: string) {
   </section>`;
 }
 
-const guideChapters = ["基础操作", "水箱大战", "湿透与爆发", "成员技能", "水花币与商店", "高光与团队贡献"];
-const guides = ["rush", "pulse", "steam", "finn", "overclock", "snowball"] as const;
-const guideCards = (entries: [string, string, string][]) => `<div class="guide-cards">${entries.map(([icon, name, text]) =>
-  `<article><i aria-hidden="true">${icon}</i><h3>${name}</h3><p>${text}</p></article>`).join("")}</div>`;
+const guideChapters = [
+  { title: "基础目标", icon: "⊕", tip: "和队友配合。有人守住己方水箱，其他人就能放心推进。" },
+  { title: "基础操作", icon: "✥", tip: "滑铲适合快速换位。空弹夹时，先找个安全位置补水。" },
+  { title: "湿透与爆发", icon: "◒", tip: "湿透值较高时先拉开距离，找机会烘干或恢复。" },
+  { title: "角色与技能", icon: "✧", tip: "在训练场可以自由换角色，试出适合自己的技能组合。" },
+  { title: "水花币与装备", icon: "◆", tip: "查看卡牌价格和下一等级的效果，再决定要不要升级。" },
+  { title: "高光与战绩", icon: "✦", tip: "注水、助攻和守住水箱都能帮队伍赢下比赛。" },
+];
+const guideCards = (entries: [string, string, string, string?][]) =>
+  `<div class="guide-cards">${entries.map(([icon, name, text, illustration]) =>
+    `<article>${illustration ? `<img src="${illustration}" alt="">` : `<i aria-hidden="true">${icon}</i>`}
+      <h3>${name}</h3><p>${text}</p></article>`).join("")}</div>`;
+
 export function guideScene(chapter: number) {
+  const current = guideChapters[chapter];
   const body = [
+    () => `<section class="guide-objective">
+      <div><h3>⚑ 游戏目标</h3><p>把水射进对方水箱，为全队累积注水分。三轮累计分高的一方获胜，同分为平局。</p>
+      <ol class="guide-rounds">${Array.from({ length: R.rounds }, (_, round) => `<li>第 ${round + 1} 轮 <b>${R.roundTime} 秒</b></li>`).join("")}</ol></div>
+      <img src="${tanksArt}" alt="碧浪队和珊瑚队的水箱"></section>
+      <h3 class="guide-section-title">核心机制</h3>
+      ${guideCards([
+        ["◒", "喷射与湿透", "对手被喷中会增加湿透值。"], ["⚑", "湿透与回场", "湿透值达到上限会出局，稍后返回比赛。"],
+        ["ϟ", "轮末爆发", `每轮最后 ${R.surgeTime} 秒双方加速且水量不限，注水分为平时的 ${R.surgeTankFactor * 100}%。`],
+      ])}`,
     () => guideCards([
-      ["➜", "移动", "WASD 或触屏左摇杆。"], ["⊕", "瞄准与射击", "鼠标瞄准，左键喷射。触屏推右摇杆瞄准并开火。"],
-      ["≋", "滑铲", "Space 或滑铲按钮，沿移动方向快速滑行。"], ["✧", "技能", "鼠标右键或技能按钮。注意冷却。"],
-      ["◒", "补给", "R 换弹，在水源按 R 装水。靠近固定水管按 E。"], ["◇", "战术道具", "Q 使用当前道具。附近无锁定目标时，水球可以先预瞄。"],
-    ]),
-    () => guideCards([
-      ["◒", "冲向对方水箱", "把水射进对方水箱，为全队累积注水分。被干扰时可留队友守住己方水箱。"],
-      ["⚑", "三轮定胜负", `4 对 4，每轮 ${R.roundTime} 秒。三轮累计分高的一方获胜，同分为平局。`],
-      ["ϟ", "轮末水花爆发", `每轮最后 ${R.surgeTime} 秒双方加速、无限水量，注水分为平时的 ${R.surgeTankFactor * 100}%。`],
+      ["➜", "移动", "WASD 或触屏左摇杆。", moveArt],
+      ["⊕", "瞄准与射击", "鼠标瞄准，左键喷射。触屏推右摇杆瞄准开火。", aimArt],
+      ["≋", "滑铲", "Space 或滑铲按钮，沿移动方向快速滑行。", slideArt],
+      ["◒", "补给", "R 换弹或在水源装水。靠近固定水管按 E。", refillArt],
+      ["✧", "技能", "鼠标右键或技能按钮。注意冷却。", skillArt],
+      ["◇", "战术道具", "Q 使用当前道具。没有锁定目标时，可以先瞄准再投水球。", cardArt("balloon")],
     ]),
     () => guideCards([
       ["◒", "湿透恢复", `离开水域并脱战约 ${R.recoveryDelay} 秒后自动恢复，烘干区恢复更快。`],
@@ -89,26 +112,44 @@ export function guideScene(chapter: number) {
     ]),
     () => `<div class="guide-crew">${CREW_IDS.map(id => {
       const member = CREW[id];
-      return `<article><b>${member.icon} ${member.name}</b><p><strong>${member.active}</strong> · ${member.detail}</p><p><strong>${member.passive}</strong> · ${member.trait}</p></article>`;
+      return `<article><header><img src="${scenePortrait(id)}" alt=""><b>${member.name}</b></header>
+        <p><strong>${member.active}</strong> · ${member.detail}</p><p><strong>${member.passive}</strong> · ${member.trait}</p></article>`;
     }).join("")}</div>`,
-    () => guideCards([
-      ["◆", "获取水花币", `起始 ${ECONOMY.startCoins} 币，出局对手 +${ECONOMY.knockout}，每累计 ${ECONOMY.tankPerCoin} 点注水 +1。高光另有奖励。被对手击倒时转移余额的 10%，向下取整，最多 ${ECONOMY.transferCap} 币。`],
-      ["▤", "随机三卡", "轮间从三张随机牌买水具、战术道具或下一级成长装备。购买替换当前卡槽，每轮可免费全刷一次。"],
-      ["◇", "基地武器台", `靠近己方武器台按 F 或触屏按钮，切换已解锁水具。换枪保留储水，切换共享 ${ECONOMY.weaponCooldown} 秒冷却。`],
-    ]),
+    () => `<div class="guide-coins">
+      ${(["coat", "pack", "goggles"] as const).map(gear => {
+        const art = gear === "pack" ? cardArt(gear) : equipmentImage(gear);
+        return `<article><img src="${art}" alt=""><h3>${GEAR[gear].name}</h3><p>首购 ◆${GEAR[gear].prices[0]}</p></article>`;
+      }).join("")}
+      </div>${guideCards([
+        ["◆", "获取水花币", `起始 ${ECONOMY.startCoins} 币，出局对手 +${ECONOMY.knockout}，每累计 ${ECONOMY.tankPerCoin} 点注水 +1。高光另有奖励。被对手击倒时转移余额的 10%，向下取整，最多 ${ECONOMY.transferCap} 币。`],
+        ["▤", "随机三卡", "轮间购买水具、道具或下一级装备。买下卡牌后该卡槽会补入新卡。每轮可免费全刷一次。"],
+        ["◇", "基地武器台", `靠近己方武器台按 F 或触屏按钮，免费切换已解锁水具。换枪保留储水，共享 ${ECONOMY.weaponCooldown} 秒冷却。`],
+      ])}`,
     () => guideCards([
       ["⚑", "个人战绩", "K 是使对手出局数，D 是自身出局数，A 是助攻数，TANK 是有效注水量。按 Tab 查看双方数据。"],
       ["◒", "团队贡献", "注水给全队加分。防守时优先阻止刚刚攻击过己方水箱的对手。"],
       ["✦", "高光播报", "快速连击、注水、反超和有效助攻会触发英文播报，并奖励水花币。一次事件只展示优先级最高的高光。"],
     ]),
   ][chapter]();
-  return `<section class="splash-panel guide-scene" aria-labelledby="guide-title">
-    <header><h1 id="guide-title">GUIDE <small>玩法向导</small></h1>${button("返回主页", "menu")}</header>
-    <div class="guide-grid"><nav class="splash-list" aria-label="章节">${guideChapters.map((title, index) =>
-      button(title, "guide-chapter", String(index), chapter === index)).join("")}</nav>
-    <section><h2>${guideChapters[chapter]} <img src="${scenePortrait(guides[chapter])}" alt=""></h2>${body}</section></div>
-    <footer>${chapter > 0 ? button("← 上一章", "guide-chapter", String(chapter - 1)) : ""}${chapter < guideChapters.length - 1 ? button("下一章 →", "guide-chapter", String(chapter + 1)) : button("前往训练场", "training")}</footer>
-  </section>`;
+  return `<div class="guide-scene" aria-labelledby="guide-title">
+    <aside class="guide-sidebar">
+      <h1 id="guide-title"><span>SOAKED!</span><small>玩法向导</small></h1>
+      <nav aria-label="章节">${guideChapters.map(({title, icon}, index) =>
+        button(`<i aria-hidden="true">${icon}</i><small>0${index + 1}</small> ${title}`, "guide-chapter", String(index), chapter === index)).join("")}</nav>
+      ${button("← 返回主页", "menu")}
+    </aside>
+    <figure class="guide-coach">
+      <img src="${rosterArt("overclock")}" alt="超载">
+      <figcaption>${current.tip}</figcaption>
+    </figure>
+    <section class="guide-lesson" aria-labelledby="lesson-title">
+      <header><span aria-hidden="true">0${chapter + 1}</span><h2 id="lesson-title">${current.title}</h2></header>
+      <div class="guide-lesson-body">${body}</div>
+      <footer><div>${chapter > 0 ? button("← 上一章", "guide-chapter", String(chapter - 1)) : ""}</div>
+        <span aria-label="章节进度">${chapter + 1} / ${guideChapters.length}</span>
+        ${chapter < guideChapters.length - 1 ? button("下一章 →", "guide-chapter", String(chapter + 1)) : button("前往训练场 →", "training")}</footer>
+    </section>
+  </div>`;
 }
 
 export function weaponStationScene(match: Match) {
@@ -134,20 +175,36 @@ export function resultScene(match: Match) {
   const art = a.crew && (match.winner === "draw" ? sceneArt(a.crew) : resultArt(a.crew, won));
   const contribution = match.scores[a.team] ? Math.round(100 * stats.goal / match.scores[a.team]) : 0;
   const moments = (Object.keys(stats.highlights) as Highlight[]).sort((left, right) => HIGHLIGHTS[right].priority - HIGHLIGHTS[left].priority).slice(0, 3);
-  return `<section class="splash-panel final-panel" data-outcome="${outcome}" ${art ? "data-art" : ""} aria-labelledby="result-title">
-    ${art ? `<div class="final-art"><img src="${art}" alt="${CREW[a.crew!].name} · ${outcome}"></div>` : ""}
-    <div class="final-summary">
+  const wideArt = a.crew === "overclock" || outcome === "DRAW";
+  return `<section class="final-panel" data-outcome="${outcome}" aria-labelledby="result-title" ${wideArt ? "data-wide-art" : ""}>
+    ${art ? `<img class="final-artwork" src="${art}" alt="">` : ""}
+    <div class="final-stage">
+      <div class="final-brand">SOAKED<span>!</span><small>水箱大战</small></div>
       <h1 id="result-title">${outcome}</h1>
-      <div class="splash-score">${match.scores.map((score, i) => `<span data-team="${i}"><small>${TEAMS[i].name}</small><b>${points(score)}</b></span>`).join("<i>:</i>")}</div>
+    </div>
+    <div class="final-summary">
+      <header class="result-scoreboard">
+        <h2>比赛结果</h2>
+        <div class="splash-score">${match.scores.map((score, i) => `<span data-team="${i}"><small>${TEAMS[i].name}</small><b>${points(score)}</b></span>`).join("<i>:</i>")}</div>
+      </header>
+      <section class="result-profile" aria-label="个人战绩">
+        <div class="result-member">${a.crew ? `<img src="${scenePortrait(a.crew)}" alt=""><strong>${CREW[a.crew].name}</strong>` : "<strong>个人战绩</strong>"}</div>
+        <div class="result-performance"><dl class="result-kda">
+          <div><dt>K</dt><dd>${stats.tags}</dd></div><div><dt>D</dt><dd>${stats.deaths}</dd></div>
+          <div><dt>A</dt><dd>${stats.assists}</dd></div><div><dt>注水</dt><dd>${points(stats.goal)}</dd></div>
+        </dl><label class="result-contribution"><span>团队注水 ${contribution}%</span>
+          <meter min="0" max="100" value="${contribution}">${contribution}%</meter></label></div>
+      </section>
+      <section class="result-moments" aria-labelledby="result-highlights">
+        <h2 id="result-highlights">✦ HIGHLIGHTS <small>高光时刻</small></h2>
+        ${moments.length ? `<div>${moments.map(key => `<span class="highlight-sticker" data-highlight="${key}"><b>${HIGHLIGHTS[key].title}</b><small>×${stats.highlights[key]}</small></span>`).join("")}</div>` : "<p>本局没有触发高光</p>"}
+      </section>
       <dl class="splash-result-stats">
-        <div><dt>K / D / A</dt><dd>${stats.tags} / ${stats.deaths} / ${stats.assists}</dd></div>
-        <div><dt>有效注水 · 团队占比</dt><dd>${points(stats.goal)} · ${contribution}%</dd></div>
         <div><dt>最高连续出局</dt><dd>${stats.bestStreak}</dd></div>
         <div><dt>获得 / 消耗水花币</dt><dd>${stats.earned} / ${stats.spent}</dd></div>
       </dl>
-      <p><strong>${WEAPONS[a.weapon].name}</strong> ${GEAR_IDS.filter(id => gearLevel(a, id)).map(id => `<span class="result-gear" data-level="${gearLevel(a, id)}">${GEAR[id].name} LV.${gearLevel(a, id)}</span>`).join(" ")}</p>
-      <div class="result-moments" aria-label="代表性高光">${moments.map(key => `<b>${HIGHLIGHTS[key].title} ×${stats.highlights[key]}</b>`).join("")}</div>
-      <footer>${button("再来一局", "start")}${button("团队数据", "team-board")}${button("返回主页", "menu")}</footer>
+      <p class="result-loadout"><strong>${WEAPONS[a.weapon].name}</strong> ${GEAR_IDS.filter(id => gearLevel(a, id)).map(id => `<span class="result-gear" data-level="${gearLevel(a, id)}">${GEAR[id].name} LV.${gearLevel(a, id)}</span>`).join(" ")}</p>
+      <footer>${button("团队数据", "team-board")}${button("再来一局", "start")}${button("返回主页", "menu")}</footer>
     </div>
   </section>`;
 }

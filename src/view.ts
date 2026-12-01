@@ -781,7 +781,6 @@ export class View {
       case "flag":
         this.splash(e.x, e.z, 0.9, 48, 0xe8fdff, 8.2);
         this.splash(e.x, e.z, 0.35, 15, 0x87ebe9, 5.8);
-        this.pop("SOAKED!", e, "#ffffff");
         break;
       case "return":
       case "surge":
@@ -816,9 +815,9 @@ export class View {
     node.dataset.x = String(p.x);
     node.dataset.z = String(p.z);
     this.markers.append(node);
-    while (this.markers.childElementCount > 14)
+    while (this.markers.childElementCount > 7)
       this.markers.firstElementChild?.remove();
-    window.setTimeout(() => node.remove(), 920);
+    window.setTimeout(() => node.remove(), 740);
   }
   splash(
     x: number,

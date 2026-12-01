@@ -478,7 +478,12 @@ function readyShop() {
 function setupHUD() {
   hud.innerHTML = `<span class="hud-brand" aria-hidden="true">SOAKED<i>!</i></span><header class="scoreboard"><div class="team aqua"><div><b><i aria-hidden="true">≋</i> 碧浪</b><strong id="score0"></strong></div><div class="meter"><i id="fill0"></i></div></div>
   <div class="timer"><strong id="clock"></strong><span id="match-type">水箱大战</span></div>
-  <div class="team coral"><div><b>珊瑚 <i aria-hidden="true">✦</i></b><strong id="score1"></strong></div><div class="meter"><i id="fill1"></i></div></div></header>
+  <div class="team coral"><div><b>珊瑚 <i aria-hidden="true">✦</i></b><strong id="score1"></strong></div><div class="meter"><i id="fill1"></i></div></div>
+    <div class="match-feedback">
+      <div id="match-highlight" class="highlight-sticker" role="status" hidden><b id="highlight-title"></b><small id="highlight-reward"></small></div>
+      <div id="comic-hit-word" class="comic-hit-word" hidden></div>
+      <div class="notice" id="notice" hidden></div>
+    </div></header>
   <section class="status match-vitals" aria-label="湿透与连击">
     <div class="hud-liquid"><div class="wet-label"><span><i aria-hidden="true">◒</i> 湿透值</span><b id="wet-value"></b></div>
     <div class="vitals-meter wet"><i id="wet-meter"></i></div></div>
@@ -501,9 +506,7 @@ function setupHUD() {
     <span title="助攻">A <b id="personal-a"></b></span><span title="有效注水">TANK <b id="personal-tank"></b></span>
     <span class="balance" title="水花币">◆ <b id="personal-coins"></b></span>
   </div></aside>
-  <div id="comic-hit-word" class="comic-hit-word" hidden></div>
-  <div id="match-highlight" class="match-highlight" role="status" hidden><b id="highlight-title"></b><small id="highlight-reward"></small></div>
-  <div class="tipbar" id="prompt"></div><div class="notice" id="notice"></div><div class="overlay-stats" id="tab-board" hidden></div>
+  <div class="tipbar" id="prompt"></div><div class="overlay-stats" id="tab-board" hidden></div>
   `;
 }
 const write = (id: string, value: string) => {
@@ -836,13 +839,13 @@ const comicEvents: Record<string, [string, string, string?]> = {
   "time-accelerate": ["ϟ", "OVERCLOCK!", "overclock"],
   "time-rewind": ["↶", "REWIND!", "overclock"],
 };
-function popFeedback(el: HTMLElement, duration: number) {
+function fadeFeedback(el: HTMLElement, duration: number) {
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   return el.animate([
-    { opacity: 0, transform: reduced ? "none" : "scale(.76) rotate(-5deg)" },
-    { opacity: 1, transform: reduced ? "none" : "scale(1.04)", offset: .15 },
-    { opacity: 1, transform: "scale(1)", offset: .72 },
-    { opacity: 0, transform: "scale(.99)" },
+    { opacity: 0, transform: reduced ? "none" : "translateY(3px)" },
+    { opacity: 1, transform: "none", offset: .2 },
+    { opacity: 1, transform: "none", offset: .72 },
+    { opacity: 0, transform: reduced ? "none" : "translateY(-2px)" },
   ], { duration, easing: "ease-out", fill: "both" });
 }
 function comicFeedback(e: Event) {
@@ -853,12 +856,14 @@ function comicFeedback(e: Event) {
     if (now < highlightUntil && item.priority < highlightPriority) return;
     const panel = get("match-highlight");
     highlightPriority = item.priority;
-    highlightUntil = now + 1660;
+    const duration = 1360;
+    highlightUntil = now + duration;
+    panel.dataset.highlight = e.highlight;
     write("highlight-title", item.title);
     write("highlight-reward", "+" + e.value + " 水花币");
     panel.hidden = false;
     highlightAnimation?.cancel();
-    highlightAnimation = popFeedback(panel, 1660);
+    highlightAnimation = fadeFeedback(panel, duration);
     sound.event(e, match?.player);
     return;
   }
@@ -866,14 +871,15 @@ function comicFeedback(e: Event) {
   if (!entry || (e.owner !== 0 && e.target !== 0)) return;
   const panel = get("comic-hit-word");
   const [icon, title, tone] = entry;
-  if (now < effectUntil - 430 && (panel.textContent === icon + " " + title ||
+  if (now < effectUntil - 330 && (panel.textContent === icon + " " + title ||
       (panel.textContent?.includes("SOAKED!") && e.kind !== "flag"))) return;
   panel.dataset.tone = tone ?? match?.player.crew ?? "";
   panel.textContent = icon + " " + title;
   panel.hidden = false;
-  effectUntil = now + 980;
+  const duration = 780;
+  effectUntil = now + duration;
   effectAnimation?.cancel();
-  effectAnimation = popFeedback(panel, 980);
+  effectAnimation = fadeFeedback(panel, duration);
 }
 function onEvent(e: Event) {
   if (!match) return;
