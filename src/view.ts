@@ -1,5 +1,5 @@
 import { avatar, poseAvatar, type Avatar } from "./character.ts";
-import { prepareComic, setComicMultisampling } from "./comic-actor.ts";
+import { prepareComic, setComicMultisampling, upgradeComic } from "./comic-actor.ts";
 import { prepareArenaTextures } from "./arena-textures.ts";
 import type { LoadingProgress, LoadingStep } from "./loading-scene.ts";
 import { prepareEquipment } from "./comic-grip.ts";
@@ -8,7 +8,7 @@ import * as T from "three";
 import { Effects } from "./effects.ts";
 import { balloonHeight, type Match, shallow, shadowed } from "./game.ts";
 import { CREW, HOSES, POOLS, RULES as R, TANKS, TEAMS } from "./config.ts";
-import type { Point } from "./config.ts";
+import type { CrewId, Point } from "./config.ts";
 import type { Actor, Event } from "./game.ts";
 import { ball, box, makeArena, mesh, ring, sphereGeo } from "./models.ts";
 
@@ -438,6 +438,27 @@ export class View {
     });
   }
   private uploaded = new WeakMap<T.Texture, number>();
+  private artController?: AbortController;
+  private fullArtQueue: CrewId[] = [];
+  private upgradingArt = false;
+
+  private async upgradeMatchArt() {
+    if (this.upgradingArt) return;
+    this.upgradingArt = true;
+    try {
+      while (this.artController && this.fullArtQueue.length) {
+        // Spread original texture uploads across frames after the player enters.
+        await new Promise<void>(resolve => setTimeout(resolve, 150));
+        const signal = this.artController?.signal;
+        const crew = this.fullArtQueue.shift();
+        if (!signal || !crew) continue;
+        const upgraded = await upgradeComic(crew, this.renderer.capabilities.maxTextureSize, signal).catch(() => false);
+        if (upgraded) this.needsRender = true;
+      }
+    } finally {
+      this.upgradingArt = false;
+    }
+  }
 
   async warmMatch(
     match: Match,
@@ -553,14 +574,24 @@ export class View {
     this.trailAt = [];
     this.focus.set(match.player.x * 0.85, 0, match.player.z * 0.9);
     this.distance = 28;
+    this.artController?.abort();
+    this.artController = new AbortController();
+    this.fullArtQueue = [...new Set(match.actors.map(actor => actor.crew ?? "rush"))];
+    void this.upgradeMatchArt();
   }
   replacePlayer(match: Match) {
     this.avatars[0].dispose();
     this.scene.remove(this.avatars[0].root);
     this.avatars[0] = this.makeAvatar(match.player);
     this.needsRender = true;
+    const crew = match.player.crew ?? "rush";
+    this.fullArtQueue = [crew, ...this.fullArtQueue.filter(queued => queued !== crew)];
+    void this.upgradeMatchArt();
   }
   leaveMatch() {
+    this.artController?.abort();
+    this.artController = undefined;
+    this.fullArtQueue = [];
     this.debugHitRange(false);
     this.debugNozzle(false);
     this.clearAvatars();

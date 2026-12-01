@@ -47,10 +47,11 @@ export function createLoadingScene(reduced: boolean) {
     <div class="loading-info">
       <div class="loading-caption"><p id="loading-status" role="status">正在启动竞技场</p><output aria-hidden="true">0%</output></div>
       <div class="loading-water" role="progressbar" aria-labelledby="loading-status" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>
-      <div class="loading-actions" hidden><button type="button" data-action="crew-confirm">重试</button><button type="button" data-action="crew-back">返回</button></div>
+      <div class="loading-actions" hidden><button type="button" data-action="loading-retry">重试</button><button type="button" data-action="loading-return">返回</button></div>
     </div>`;
   const image = screen.querySelector("img")!;
   image.fetchPriority = "low";
+  image.decoding = "async";
   image.addEventListener("load", () => { seen.add(art.file); screen.dataset.ready = "true"; }, { once: true });
   image.src = urls[`../assets/loading/${art.file}.webp`]!;
   const status = screen.querySelector("p")!;

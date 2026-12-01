@@ -217,7 +217,10 @@ function clearInput() {
 }
 let celebrationUntil = 0;
 function go(next: typeof mode) {
-  if (mode === "loading" && next !== "loading") loading = undefined;
+  if (mode === "loading" && next !== "loading") {
+    loading?.controller.abort();
+    loading = undefined;
+  }
   celebrationUntil = next === "result" ? performance.now() + 2200 : 0;
   clearInput();
   if (next !== "play") document.body.style.removeProperty("--frost");
@@ -246,14 +249,26 @@ function mainMenu() {
   match = null;
   go("menu");
 }
-let loading: ReturnType<typeof createLoadingScene> | undefined;
+let loading: (ReturnType<typeof createLoadingScene> & {
+  controller: AbortController;
+  failed: boolean;
+  training: boolean;
+}) | undefined;
 async function start(training: boolean) {
-  const sequence = createLoadingScene(!settings.dynamic || matchMedia("(prefers-reduced-motion: reduce)").matches);
+  if (mode !== "crew" && (mode !== "loading" || !loading?.failed)) return;
+  loading?.controller.abort();
+  const controller = new AbortController();
+  const sequence = {
+    ...createLoadingScene(!settings.dynamic || matchMedia("(prefers-reduced-motion: reduce)").matches),
+    controller, failed: false, training,
+  };
   loading = sequence;
   sound.init();
   go("loading");
-  const active = () => loading === sequence && mode === "loading";
+  const active = () => loading === sequence && mode === "loading" && !controller.signal.aborted;
   const nextMatch = new Match(training, Math.random, true, selected, selectedWeapon);
+  const cancelled = new Promise<void>(resolve =>
+    controller.signal.addEventListener("abort", () => resolve(), { once: true }));
   let timer = 0;
   let resetTimeout = () => {};
   const watchdog = new Promise<never>((_, reject) => {
@@ -283,18 +298,17 @@ async function start(training: boolean) {
       }
       report("map");
       await view.warmMatch(nextMatch, report, (...steps) => sequence.begin(...steps), active);
-      if (active()) {
-        sequence.begin("scene");
-        view.attach(nextMatch);
-      }
     };
-    await Promise.race([prepare(), watchdog]);
-    if (!active()) return;
+    await Promise.race([prepare(), watchdog, cancelled]);
+    if (!active() || !view) return;
+    sequence.begin("scene");
+    view.attach(nextMatch);
   } catch (error) {
     if (!active()) return;
     console.error(error);
+    controller.abort();
+    sequence.failed = true;
     sequence.fail(error instanceof Error ? error.message : "竞技场加载失败，请重试。");
-    loading = undefined;
     return;
   } finally {
     clearTimeout(timer);
@@ -997,7 +1011,7 @@ overlay.addEventListener("click", (e) => {
       selectMember(true);
       break;
     case "crew-back":
-      mainMenu();
+      if (mode === "crew") mainMenu();
       break;
     case "crew-member":
       if (selected !== b.dataset.id) {
@@ -1015,7 +1029,13 @@ overlay.addEventListener("click", (e) => {
         option.setAttribute("aria-pressed", String(option === b));
       break;
     case "crew-confirm":
-      void start(selectionTraining);
+      if (mode === "crew") void start(selectionTraining);
+      break;
+    case "loading-retry":
+      if (mode === "loading" && loading?.failed && loading.screen.contains(b)) void start(loading.training);
+      break;
+    case "loading-return":
+      if (mode === "loading" && loading?.failed && loading.screen.contains(b)) mainMenu();
       break;
     case "menu":
       mainMenu();

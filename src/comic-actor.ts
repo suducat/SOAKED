@@ -47,7 +47,16 @@ export async function prepareComic(id: CrewId) {
   } catch (error) {
     throw new Error(`${CREW[id].name}的动画加载失败，请重试。`, { cause: error });
   }
-  return reviews.get(id)!.texture;
+  return reviews.get(id)!.atlas.value;
+}
+
+export async function upgradeComic(id: CrewId, maxTextureSize: number, signal: AbortSignal) {
+  await warmReview(id);
+  const review = reviews.get(id)!;
+  if (signal.aborted || review.full || Math.max(review.cellSize[0] * review.columns, review.cellSize[1] * review.rows) > maxTextureSize)
+    return false;
+  const { upgradeCrewReview } = await import("./crew-review.ts");
+  return upgradeCrewReview(id, review, signal);
 }
 const geometry = new T.PlaneGeometry();
 const right = new T.Vector3();
@@ -221,14 +230,13 @@ type PreviewClip = {
 export function createComic(id: CrewId, root: T.Group, gear: Gear) {
   const reviewAtlas = reviews.get(id);
   if (!reviewAtlas) return;
-  const atlas = reviewAtlas.texture;
   const profile = profiles[id];
   const card = new T.Group();
   root.add(card);
   const make = () => {
     const material = new T.ShaderMaterial({
       uniforms: {
-        atlas: { value: atlas },
+        atlas: reviewAtlas.atlas,
         cell: { value: new T.Vector2() },
         grid: { value: new T.Vector2(reviewAtlas.columns, reviewAtlas.rows) },
         cellSize: { value: new T.Vector2(...reviewAtlas.cellSize) },
