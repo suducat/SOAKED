@@ -1,9 +1,10 @@
-import { Shop, offers, unavailable, type Offer } from "./shop.ts";
+import { Shop, availableOffers, gearLevel, purchaseOffer, unavailable, type Offer } from "./shop.ts";
 import {
   BASES,
   CREW,
   CREW_IDS,
   DRY_ZONES,
+  ECONOMY,
   GADGETS,
   GEAR,
   HOSES,
@@ -14,6 +15,7 @@ import {
   SOURCES,
   TANKS,
   WEAPONS,
+  WEAPON_STATIONS,
   WALLS,
 } from "./config.ts";
 import type { CrewId, Gadget, Gear, Point, Team, Weapon } from "./config.ts";
@@ -21,11 +23,18 @@ import { insidePool } from "./pool.ts";
 import { movePastWalls, wallContact } from "./arena-walls.ts";
 import { routeStep } from "./bot-route.ts";
 
+import { HIGHLIGHTS, HIGHLIGHT_RULES, MatchHighlights, type Highlight } from "./highlights.ts";
+
 export interface Stats {
   goal: number;
   shots: number;
   hits: number;
   tags: number;
+  deaths: number;
+  bestStreak: number;
+  earned: number;
+  spent: number;
+  highlights: Partial<Record<Highlight, number>>;
   assists: number;
   support: number;
   used: number;
@@ -90,6 +99,11 @@ export interface Actor extends Point {
   out: number;
   protectedUntil: number;
   gear: Set<Gear>;
+  gearLevels: Partial<Record<Gear, number>>;
+  ownedWeapons: Set<Weapon>;
+  storedWater: Map<Weapon, { clips: number[]; clip: number }>;
+  weaponReady: number;
+  tankCoinRemainder: number;
   pack: number;
   gadget: Gadget;
   uses: number;
@@ -171,6 +185,7 @@ export interface Event extends Point {
   angle?: number;
   shotId?: number;
   hoseId?: number;
+  highlight?: Highlight;
 }
 export interface Input {
   x: number;
@@ -209,7 +224,8 @@ const spawn = (team: Team, index: number) => ({
 const total = (a: Actor) => a.clips.reduce((sum, v) => sum + v, 0) + a.pack;
 export const capacity = (a: Actor) =>
   a.clips.length * WEAPONS[a.weapon].capacity +
-  (a.gear.has("pack") ? R.packCapacity : 0);
+  packCapacity(a);
+export const packCapacity = (a: Actor) => GEAR.pack.capacity[gearLevel(a, "pack") - 1] ?? 0;
 const onBridge = (p: Point) =>
   PROMENADES.some(
     (bridge) =>
@@ -290,15 +306,25 @@ function makeActor(id: number, team: Team, index: number): Actor {
     out: 0,
     protectedUntil: 0,
     gear: new Set(),
+    gearLevels: {},
+    ownedWeapons: new Set(["manual"]),
+    storedWater: new Map(),
+    weaponReady: 0,
+    tankCoinRemainder: 0,
     pack: 0,
     gadget: "balloon",
     uses: 1,
-    coins: R.startCoins,
+    coins: ECONOMY.startCoins,
     stats: {
       goal: 0,
       shots: 0,
       hits: 0,
       tags: 0,
+      deaths: 0,
+      bestStreak: 0,
+      earned: 0,
+      spent: 0,
+      highlights: {},
       assists: 0,
       support: 0,
       used: 0,
@@ -393,7 +419,15 @@ export class Match {
   events: Event[] = [];
   hoseReady = [0, 0];
   winner: Team | "draw" | null = null;
-  cashTick = 0;
+  private readonly highlights = new MatchHighlights((a, highlights) => {
+    let coins = 0;
+    for (const key of highlights) {
+      a.stats.highlights[key] = (a.stats.highlights[key] ?? 0) + 1;
+      coins += HIGHLIGHTS[key].coins;
+    }
+    this.credit(a, coins);
+    this.events.push({ kind: "highlight", x: a.x, z: a.z, owner: a.id, highlight: highlights[0], value: coins });
+  });
   sequence = 0;
   readonly training: boolean;
   readonly shop: Shop;
@@ -417,16 +451,15 @@ export class Match {
       dummy.previous.x = dummy.x;
       dummy.previous.z = dummy.z;
       this.actors.push(dummy);
+      this.player.coins = 999;
+      this.player.ownedWeapons.add(weapon);
+      this.equipWeapon(this.player, weapon);
     } else
       for (const team of [0, 1] as const)
         for (let i = team === 0 ? 1 : 0; i < R.playersPerTeam; i++)
           this.actors.push(makeActor(this.actors.length, team, i));
     if (crew) {
       this.player.crew = crew;
-      this.player.weapon = weapon;
-      this.player.clips = Array(WEAPONS[weapon].clips).fill(
-        WEAPONS[weapon].capacity,
-      );
       for (const a of this.actors.slice(1))
         a.crew = CREW_IDS[(a.id + CREW_IDS.indexOf(crew)) % CREW_IDS.length];
       for (const a of this.actors)
@@ -662,16 +695,14 @@ export class Match {
     this.shop.open(this.player);
     if (this.training) return;
     for (const a of this.actors.slice(1)) {
-      const priorities =
-        a.weapon === "manual"
-          ? ["electric", "coat", "soap", "shoes"]
-          : ["coat", "soap", "pack", "shoes"];
-      const order = priorities
-        .slice(a.id % 3)
-        .concat(priorities.slice(0, a.id % 3));
-      const item = order
-        .map((id) => offers.find((o) => o.id === id)!)
-        .find((o) => !unavailable(a, o));
+      const weapons = ["electric", "bucket", "charge"];
+      const gear = a.id % 2 ? ["coat", "shoes", "pack", "goggles"] : ["shoes", "pack", "coat", "goggles"];
+      const preferred = a.ownedWeapons.size === 1
+        ? [weapons[a.id % weapons.length], ...weapons, ...gear, "soap"]
+        : [...gear, ...weapons, "soap"];
+      const items = availableOffers(a);
+      const item = preferred.map(id => items.find(offer => offer.id === id))
+        .find(offer => offer && !unavailable(a, offer));
       if (item) this.buy(a, item.type, item.id);
     }
   }
@@ -684,48 +715,57 @@ export class Match {
     return true;
   }
   private wetStepAt = 0;
-  private savedManual: number[] | undefined;
+  private credit(a: Actor, coins: number) {
+    a.coins += coins;
+    a.stats.earned += coins;
+  }
   buy(a: Actor, type: Offer["type"], id: string): boolean {
     if (this.winner !== null || (this.timedShop && this.shop.phase !== "buy"))
       return false;
+    const item = purchaseOffer(a, type, id);
+    if (!item || a.coins < item.cost) return false;
+    a.coins -= item.cost;
+    a.stats.spent += item.cost;
     if (type === "weapon") {
-      const item = Object.hasOwn(WEAPONS, id)
-        ? WEAPONS[id as Weapon]
-        : undefined;
-      if (!item || id === a.weapon || a.coins < item.cost) return false;
-      a.coins -= item.cost;
-      if (a.id === 0 && a.weapon === "manual") this.savedManual = a.clips;
-      a.weapon = id as Weapon;
-      a.clips =
-        a.id === 0 && id === "manual" && this.savedManual
-          ? this.savedManual
-          : Array(item.clips).fill(item.capacity);
-      a.fill = false;
-      a.swap = 0;
-      a.dry = false;
-      a.clip = 0;
-      a.charge = 0;
+      a.ownedWeapons.add(id as Weapon);
+      this.equipWeapon(a, id as Weapon);
     } else if (type === "gear") {
-      const item = Object.hasOwn(GEAR, id) ? GEAR[id as Gear] : undefined;
-      if (!item || a.gear.has(id as Gear) || a.coins < item.cost) return false;
-      a.coins -= item.cost;
+      a.gearLevels[id as Gear] = item.level!;
       a.gear.add(id as Gear);
-    } else if (type === "gadget") {
-      const item = Object.hasOwn(GADGETS, id)
-        ? GADGETS[id as Gadget]
-        : undefined;
-      if (
-        !item ||
-        a.coins < item.cost ||
-        (a.gadget === id && a.uses >= item.uses)
-      )
-        return false;
-      a.coins -= item.cost;
+    } else {
       a.gadget = id as Gadget;
-      a.uses = item.uses;
-    } else return false;
+      a.uses = GADGETS[a.gadget].uses;
+    }
     if (a.id === 0) this.emit("purchase", a, a.id);
     return true;
+  }
+  atWeaponStation(a: Actor) {
+    return !a.out && a.hose < 0 && distance(a, WEAPON_STATIONS[a.team]) <= ECONOMY.stationRange;
+  }
+  weaponUnlocked(a: Actor, id: Weapon) {
+    return Object.hasOwn(WEAPONS, id) && (a.ownedWeapons.has(id) || (this.training && a === this.player));
+  }
+  switchWeapon(a: Actor, id: Weapon) {
+    if (this.winner !== null || this.shop.phase !== "play" || !this.atWeaponStation(a) ||
+        !this.weaponUnlocked(a, id) || a.weapon === id || a.weaponReady > this.time) return false;
+    a.ownedWeapons.add(id);
+    this.equipWeapon(a, id);
+    a.weaponReady = this.time + ECONOMY.weaponCooldown;
+    this.emit("weapon-switch", a, a.id);
+    return true;
+  }
+  private equipWeapon(a: Actor, id: Weapon) {
+    if (id === a.weapon) return;
+    a.storedWater.set(a.weapon, { clips: a.clips, clip: a.clip });
+    const saved = a.storedWater.get(id);
+    a.storedWater.delete(id);
+    a.weapon = id;
+    a.clips = saved?.clips ?? Array(WEAPONS[id].clips).fill(WEAPONS[id].capacity);
+    a.clip = saved?.clip ?? 0;
+    a.swap = a.charge = 0;
+    a.fill = a.dry = false;
+    this.departHose(a);
+    this.beams = this.beams.filter(beam => beam.owner !== a.id);
   }
   source(a: Actor) {
     return (
@@ -782,15 +822,6 @@ export class Match {
       }
     }
     this.time += dt;
-    if (this.time - this.cashTick >= R.incomeEvery) {
-      this.cashTick += R.incomeEvery;
-      for (const a of this.actors)
-        a.coins +=
-          R.passiveCoins +
-          (this.scores[other(a.team)] - this.scores[a.team] > R.catchupAt
-            ? 2
-            : 0);
-    }
     for (let i = this.zones.length - 1; i >= 0; i--)
       if (this.zones[i].until <= this.time) this.zones.splice(i, 1);
     for (const zone of this.zones) {
@@ -815,17 +846,12 @@ export class Match {
       )
         this.emit("skill-ready", a, a.id);
       if (a.burstUntil <= this.time) a.skill.shield = 0;
-      const frozen =
-        a.protectedUntil <= this.time &&
-        this.zones.some(
-          (z) =>
-            z.kind === "storm" &&
-            this.actors[z.owner].team !== a.team &&
-            distance(z, a) < CREW.snowball.radius,
-        );
-      a.skill.frost = frozen
-        ? Math.min(1, a.skill.frost + dt / CREW.snowball.slowRamp)
-        : 0;
+      const storm = a.protectedUntil <= this.time
+        ? this.zones.find(z => z.kind === "storm" && this.actors[z.owner].team !== a.team &&
+            distance(z, a) < CREW.snowball.radius)
+        : undefined;
+      if (storm && !a.skill.frost) this.emit("frozen", a, storm.owner, undefined, a.id);
+      a.skill.frost = storm ? Math.min(1, a.skill.frost + dt / CREW.snowball.slowRamp) : 0;
       a.previous.x = a.x;
       a.previous.z = a.z;
       if (a.clockwork) this.advanceClockwork(a, dt);
@@ -834,6 +860,7 @@ export class Match {
         if (!a.out) this.reenter(a);
         continue;
       }
+      this.highlights.survival(a, this.time);
       if (a.id === 0) this.updateActor(a, dt, input);
       else if (!this.training) this.updateActor(a, dt, this.bot(a));
       else this.updateActor(a, dt, { ...neutral, aim: this.player });
@@ -1009,8 +1036,10 @@ export class Match {
       (c.action === "refill" && !a.fill) ||
       (c.action === "slide" && a.slide <= 0))) c.action = undefined;
     const interval = c.node ? config.activeRecharge : config.recharge;
+    const charged = c.energy === 1;
     c.energy = Math.min(1, c.energy + dt / interval);
     if (c.energy > 1 - 1e-7) c.energy = 1;
+    if (!charged && c.energy === 1) this.emit("time-charged", a, a.id);
     if (a.out && c.energy === 1 && c.action !== "return") {
       this.chooseTimeAction(a, "return", false, dt);
       a.out *= config.returnFactor;
@@ -1161,7 +1190,6 @@ export class Match {
         const owner = this.actors[z.owner];
         if (owner.id !== a.id && owner.team === a.team) {
           owner.stats.support++;
-          owner.coins += R.supportCoins;
         }
         this.emit("boost", a, a.id);
       }
@@ -1199,16 +1227,19 @@ export class Match {
       this.events[this.events.length - 1].angle = a.slideAngle;
     }
     this.updateFinnWater(a);
+    const shoes = gearLevel(a, "shoes") - 1;
+    const slowResistance = GEAR.shoes.slow[shoes] ?? 0;
+    const reserveCapacity = packCapacity(a);
     let speed =
       R.baseSpeed *
       (this.surge ? R.surgeSpeed : 1) *
       (momentum ? R.momentumSpeed : 1) *
       (a.boost ? R.soapSpeed : 1) *
-      (pool && !a.gear.has("shoes") ? R.shallowFactor : 1);
+      (1 + (GEAR.shoes.speed[shoes] ?? 0)) *
+      (pool ? 1 - (1 - R.shallowFactor) * (1 - slowResistance) : 1);
     if (finnSwimming(a, this.time)) speed *= CREW.finn.waterSpeed;
-    if (a.gear.has("pack"))
-      speed *= 1 - R.packPenalty * (0.45 + (0.55 * a.pack) / R.packCapacity);
-    if (a.slowUntil > this.time) speed *= R.hitSlow;
+    if (reserveCapacity) speed *= 1 - R.packPenalty * (a.pack / GEAR.pack.capacity[2]);
+    if (a.slowUntil > this.time) speed *= 1 - (1 - R.hitSlow) * (1 - slowResistance);
     if (a.skill.swift > this.time) speed *= CREW.rush.speed;
     if (veiled) speed *= CREW.shadow.speed;
     if (shadowReady(a, this.time)) speed *= CREW.shadow.readySpeed;
@@ -1313,8 +1344,8 @@ export class Match {
       const clip = fillClip;
       if (clip >= 0)
         a.clips[clip] = Math.min(w.capacity, a.clips[clip] + w.fill * fillDt);
-      else if (a.gear.has("pack"))
-        a.pack = Math.min(R.packCapacity, a.pack + R.packFill * fillDt);
+      else if (reserveCapacity)
+        a.pack = Math.min(reserveCapacity, a.pack + R.packFill * fillDt);
       a.stats.refilled += total(a) - before;
       a.fillProgress = total(a) / capacity(a);
       a.fillSound -= dt;
@@ -1346,7 +1377,7 @@ export class Match {
         !a.skill.inWater &&
         a.wet < R.poolWetLimit
       )
-        a.wet = Math.min(R.poolWetLimit, a.wet + dt * R.poolWetRate);
+        a.wet = Math.min(R.poolWetLimit, a.wet + dt * R.poolWetRate * (1 - (GEAR.goggles.wetRate[gearLevel(a, "goggles") - 1] ?? 0)));
     } else if (this.time - a.lastHit > R.recoveryDelay)
       a.wet = Math.max(0, a.wet - R.recoveryRate * dt);
     if (
@@ -1776,7 +1807,7 @@ export class Match {
     if (b.out || b.protectedUntil > this.time) return;
     a.stats.hits++;
     const wetBefore = b.wet;
-    let received = wet * (b.gear.has("coat") ? R.coatFactor : 1);
+    let received = wet * (1 - (GEAR.coat.reduction[gearLevel(b, "coat") - 1] ?? 0));
     if (b.burstUntil > this.time && b.skill.shield > 0) {
       const blocked = Math.min(b.skill.shield, received);
       b.skill.shield -= blocked;
@@ -1791,10 +1822,30 @@ export class Match {
       b.skill.swift = this.time + CREW.rush.speedTime;
     } else b.slowUntil = this.time + R.hitSlowTime;
     b.lastHit = this.time;
-    b.contributions.set(a.id, this.time);
+    const effective = b.wet - wetBefore;
+    if (effective > 0 && a.team !== b.team) {
+      b.contributions.set(a.id, this.time);
+      this.highlights.hit(a, b, effective, this.time);
+    }
     this.emit("hit", b, a.id, wet, b.id, a.team, weapon);
     if (b.wet < R.wetMax) return;
     const shadowReturn = shadowReady(b, this.time);
+    b.stats.deaths++;
+    if (a.team !== b.team) {
+      this.highlights.knockout(a, b, this.time, distance(b, TANKS[a.team]) <= HIGHLIGHT_RULES.guardianRange, this.surge);
+      a.stats.tags++;
+      const transfer = Math.min(ECONOMY.transferCap, Math.floor(b.coins * ECONOMY.transferRate));
+      b.coins -= transfer;
+      this.credit(a, ECONOMY.knockout + transfer);
+      for (const [id, at] of b.contributions) {
+        const ally = this.actors[id];
+        if (ally.team === a.team && id !== a.id && this.time - at < R.assistWindow) {
+          ally.stats.assists++;
+          this.highlights.assist(ally, this.time);
+        }
+      }
+    }
+    this.highlights.death(b);
     const skillReady = b.skill.ready, waterReady = b.skill.waterReady;
     b.out = R.reset;
     b.burstUntil = 0;
@@ -1819,13 +1870,6 @@ export class Match {
       this.clearTimeNode(b);
       b.skill.ready = skillReady;
     }
-    a.stats.tags++;
-    a.coins += R.resetCoins;
-    for (const [id, t] of b.contributions)
-      if (id !== a.id && this.time - t < R.assistWindow) {
-        this.actors[id].stats.assists++;
-        this.actors[id].coins += R.assistCoins;
-      }
     this.emit("flag", b, a.id, undefined, b.id, b.team);
     if (shadowReturn) {
       this.reenter(b);
@@ -1834,9 +1878,19 @@ export class Match {
   }
   private goal(a: Actor, value: number) {
     if (this.surge) value *= R.surgeTankFactor;
+    const rival = this.scores[other(a.team)];
+    const before = this.scores[a.team];
     this.scores[a.team] += value;
     a.stats.goal += value;
-    a.coins += Math.ceil(value * R.goalCoinRate);
+    a.tankCoinRemainder += value;
+    const coins = Math.floor((a.tankCoinRemainder + 1e-9) / ECONOMY.tankPerCoin);
+    if (coins) {
+      a.tankCoinRemainder = Math.max(0, a.tankCoinRemainder - coins * ECONOMY.tankPerCoin);
+      this.credit(a, coins);
+    }
+    const comeback = this.round === R.rounds && this.remaining <= HIGHLIGHT_RULES.comebackTime &&
+      before < rival - 1e-8 && this.scores[a.team] > rival + 1e-8;
+    this.highlights.goal(a, this.time, value, comeback);
     this.emit("goal", TANKS[other(a.team)], a.id, value, undefined, a.team);
   }
   lockGadget(a: Actor) {
@@ -1890,13 +1944,23 @@ export class Match {
       });
       if (a.gadget === "bubble") {
         a.stats.support++;
-        a.coins += R.supportCoins;
       }
       this.emit(a.gadget, a.gadget === "soap" ? a : to, a.id);
     }
   }
   private bot(a: Actor): Input {
     const i = { ...neutral, aim: a.aiTarget };
+    const current = WEAPONS[a.weapon];
+    const wantsSwap = !this.surge && a.weaponReady <= this.time &&
+      (total(a) < current.costWater * 2 || a.weapon === "manual");
+    const replacement = wantsSwap ? [...a.ownedWeapons].find(id => {
+      if (id === a.weapon) return false;
+      const weapon = WEAPONS[id];
+      const stored = a.storedWater.get(id);
+      const water = stored ? stored.clips.reduce((sum, amount) => sum + amount, 0) : weapon.capacity * weapon.clips;
+      return water >= weapon.costWater * 2;
+    }) : undefined;
+    if (replacement && this.atWeaponStation(a)) this.switchWeapon(a, replacement);
     const w = WEAPONS[a.weapon];
     if (a.clips[a.clip] < w.costWater && Math.max(...a.clips) >= w.costWater)
       i.reload = true;
@@ -1933,7 +1997,9 @@ export class Match {
       }
     }
     let dest: Point;
-    if (low) {
+    if (low && replacement && replacement !== a.weapon && distance(a, WEAPON_STATIONS[a.team]) < 8) {
+      dest = WEAPON_STATIONS[a.team];
+    } else if (low) {
       dest = BASES[a.team];
       for (const source of SOURCES)
         if (

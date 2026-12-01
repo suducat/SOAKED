@@ -164,7 +164,7 @@ test("时空超载一秒充能，五秒后只恢复自身白名单，不重放�
   assert.equal(a.clips[0], 11);
   assert.equal(a.pack, 3);
   assert.equal(a.skill.ready, ready);
-  assert.equal(a.coins, 54 + RULES.passiveCoins);
+  assert.equal(a.coins, 54);
   assert.equal(a.uses, 0);
   assert.notEqual(b.wet, 22);
   assert.equal(match.scores[0], 12);

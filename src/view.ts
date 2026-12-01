@@ -701,23 +701,8 @@ export class View {
     const discharge = e.owner !== undefined && (e.kind === "shot" || e.kind === "beam" || e.kind === "bucket");
     if (discharge) this.nozzles.push(e);
     else if (this.effects > 0) this.comicFx.event(e, actor);
-    if (
-      e.owner === 0 &&
-      ["momentum", "skill-rush", "skill-pulse", "goal", "fill-end"].includes(
-        e.kind,
-      )
-    )
-      this.pop(
-        {
-          momentum: "RUSH!",
-          "skill-rush": "WHOOSH!",
-          "skill-pulse": "ZAP!",
-          goal: "SPLASH!",
-          "fill-end": "FULL!",
-        }[e.kind]!,
-        e,
-        e.kind === "skill-pulse" ? "#c5f0ff" : "#edff91",
-      );
+    if (e.owner === 0 && e.kind === "goal") this.pop("SPLASH!", e, "#b6ebff");
+    if (e.owner === 0 && e.kind === "fill-end") this.pop("FULL!", e, "#fff39a");
     if (
       e.kind.startsWith("skill-") &&
       e.kind !== "skill-overclock" &&
@@ -725,11 +710,7 @@ export class View {
       actor?.crew
     )
       this.splash(e.x, e.z, 0.5, 18, CREW[actor.crew].color, 3.6, e.angle);
-    if (e.kind === "steam-heal" && e.value) {
-      this.splash(e.x, e.z, 1.45, 12, 0xfff0d4, 2.8);
-      if (e.owner === 0 || e.target === 0)
-        this.pop("−" + Math.round(e.value) + " 湿透", e, "#d8ffd0");
-    }
+    if (e.kind === "steam-heal" && e.value) this.splash(e.x, e.z, 1.45, 12, 0xfff0d4, 2.8);
     if (e.kind === "shield-break")
       this.splash(e.x, e.z, 0.95, 18, 0xc4b3ff, 4.3);
     if (e.kind === "finn-water") this.splash(e.x, e.z, 0.35, 22, 0xa2eeff, 5);

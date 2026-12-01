@@ -72,12 +72,13 @@ export function facing(x: number, y: number, previous: Facing): Facing {
 export class TravelFacing {
   private candidate?: Facing;
   private age = 0;
-  update(x: number, y: number, previous: Facing, dt: number): Facing {
+  update(x: number, y: number, previous: Facing, dt: number, starting = false): Facing {
     const vertical = previous === "front" || previous === "back";
-    const next = Math.abs(x) > Math.abs(y) * (vertical ? 1.65 : .90)
+    const threshold = starting ? 1 : vertical ? 1.65 : .90;
+    const next = Math.abs(x) > Math.abs(y) * threshold
       ? x < 0 ? "left" : "right"
       : y > 0 ? "back" : "front";
-    if (next === previous) { this.candidate = undefined; return previous; }
+    if (starting || next === previous) { this.candidate = undefined; return next; }
     if (next !== this.candidate) { this.candidate = next; this.age = 0; }
     this.age += dt;
     return this.age >= .085 ? next : previous;
@@ -95,6 +96,7 @@ type LocomotionInput = {
   stride: number;
   speedLimit: number;
   minStridePeriod?: number;
+  gaitFrames?: number;
   enabled: boolean;
 };
 
@@ -155,10 +157,11 @@ export class MotionClock {
           : burst
             ? "burst_run"
             : "run";
-      // Sample actual travel. Long repaints can skip a cel without slowing or
-      // resetting the movement cycle when the selected clip changes.
+      // Sample actual travel. If the atlas needs every gait cel to be visible,
+      // limit the phase advance to at most one cel per rendered update.
       const steps = travel / input.stride * input.steps;
-      this.phase = (this.phase + Math.min(steps, dt / (input.minStridePeriod ?? .001))) % 1;
+      const frameStep = input.gaitFrames === undefined ? Infinity : (1 - 1e-6) / input.gaitFrames;
+      this.phase = (this.phase + Math.min(steps, dt / (input.minStridePeriod ?? .001), frameStep)) % 1;
     } else {
       next =
         this.base === "run" ||

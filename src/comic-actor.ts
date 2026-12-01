@@ -505,6 +505,7 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
         stride: RULES.baseSpeed,
         speedLimit: RULES.speedLimit * (id === "overclock" ? 1.6 : 1.2),
         minStridePeriod: id === "overclock" ? .56 : .43,
+        gaitFrames: id === "overclock" ? 8 : undefined,
       });
       age += dt;
       celebrate = Math.max(0, celebrate - dt);
@@ -560,10 +561,13 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
       const moveY = id === "overclock" ? projectedY / Math.max(.1, Math.hypot(up.x, up.z)) : projectedY;
       if (inMatch && dt > 0) {
         direction = facing(sx, sy, direction);
+        const starting = clock.base === "start";
         const nextTravel = moving
-          ? overclockTravel?.update(moveX, moveY, travelDirection, dt) ?? facing(moveX, moveY, travelDirection)
+          ? overclockTravel?.update(moveX, moveY, travelDirection, dt, starting && clock.age === 0) ??
+            facing(moveX, moveY, travelDirection)
           : travelDirection;
-        turn.update(dt, travelDirection, nextTravel, moving && !aiming && !a.fill && !a.swap && !cast);
+        turn.update(dt, travelDirection, nextTravel, moving && !(overclockTravel && starting) &&
+          !aiming && !a.fill && !a.swap && !cast);
         travelDirection = nextTravel;
       }
       const next = actionOf({

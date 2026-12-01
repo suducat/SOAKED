@@ -2,6 +2,9 @@ import { routeStep } from "../src/bot-route.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  ECONOMY,
+  GEAR,
+  WEAPON_STATIONS,
   DRY_ZONES,
   BASES,
   HOSES,
@@ -227,7 +230,7 @@ test("电动水枪只靠主动装水，取消保留水量；背包同样无法�
   run(m, 1 / 60, { interact: true });
   run(m, 7);
   assert.equal(p.clips[0], WEAPONS.electric.capacity);
-  assert.equal(p.pack, R.packCapacity);
+  assert.equal(p.pack, GEAR.pack.capacity[0]);
 });
 test("水枪、水桶和蓄力操作各自生效；固定水管不为水箱加分", () => {
   for (const w of ["manual", "electric", "charge", "bucket"] as const) {
@@ -390,18 +393,37 @@ test("点击仅喷射一次，空枪不循环换夹，蓄力依旧在松开时�
   assert.equal(p.stats.shots, 2);
 });
 
-test("远离营地可购买，防止重复扣费和借免费换枪补满弹夹", () => {
-  const m = new Match(false),
-    p = m.player;
-  Object.assign(p, { x: 0, z: -7, clips: [3, 5, 7], coins: 200 });
-  assert.ok(m.buy(p, "gear", "pack"));
-  assert.equal(m.buy(p, "gear", "pack"), false);
-  assert.ok(m.buy(p, "weapon", "electric"));
-  assert.equal(p.coins, 50);
-  assert.ok(m.buy(p, "weapon", "manual"));
-  assert.deepEqual(p.clips, [3, 5, 7]);
+test("轮间解锁水具和升级，基地按冷却切换并保留各水具水量", () => {
+  const m = new Match(false, () => 0, true), p = m.player;
+  Object.assign(p, { x: 0, z: -7, clips: [3, 5, 7], clip: 1, coins: 200 });
   assert.equal(m.buy(p, "weapon", "electric"), false);
-  assert.equal(p.coins, 50);
+  m.openShop();
+  assert.ok(m.buy(p, "gear", "pack"));
+  assert.ok(m.buy(p, "gear", "pack"));
+  assert.equal(p.pack, 0);
+  assert.ok(m.buy(p, "weapon", "electric"));
+  assert.equal(m.buy(p, "weapon", "manual"), false);
+  assert.equal(m.buy(p, "weapon", "electric"), false);
+  assert.equal(p.coins, 200 - 25 - 35 - 45);
+  p.clips[0] = 11;
+  m.shop.ready();
+  m.shop.advance(R.shopReady);
+  assert.equal(m.switchWeapon(p, "manual"), false);
+  Object.assign(p, WEAPON_STATIONS[1]);
+  assert.equal(m.switchWeapon(p, "manual"), false);
+  Object.assign(p, WEAPON_STATIONS[0]);
+  assert.equal(m.switchWeapon(p, "electric"), false);
+  assert.equal(p.weaponReady, 0);
+  assert.equal(m.switchWeapon(p, "bucket"), false);
+  assert.ok(m.switchWeapon(p, "manual"));
+  assert.deepEqual(p.clips, [3, 5, 7]);
+  assert.equal(p.clip, 1);
+  assert.equal(p.weaponReady, ECONOMY.weaponCooldown);
+  assert.equal(m.switchWeapon(p, "electric"), false);
+  m.time = p.weaponReady;
+  assert.ok(m.switchWeapon(p, "electric"));
+  assert.deepEqual(p.clips, [11]);
+  assert.equal(p.stats.spent, 25 + 35 + 45);
 });
 
 test("三张卡牌、单槽换卡，购买和准备阶段完全冻结模拟", () => {
@@ -531,12 +553,12 @@ test("擦过圆形障碍时消除向内速度并保留平行运动", () => {
   assert.ok(trail.every((z, i) => i === 0 || z >= trail[i - 1]));
 });
 
-test("持有装备不会进入新一轮卡池，余额不足不换卡", () => {
+test("满级装备不进入卡池，余额不足不换卡", () => {
   const m = new Match(true, () => 0.75, true);
-  m.player.gear.add("pack");
-  m.player.gear.add("shoes");
-  m.player.gear.add("coat");
-  m.player.gear.add("goggles");
+  m.player.gearLevels.pack = 3;
+  m.player.gearLevels.shoes = 3;
+  m.player.gearLevels.coat = 3;
+  m.player.gearLevels.goggles = 3;
   m.player.coins = 0;
   m.openShop();
   assert.ok(m.shop.cards.every((o) => o?.type !== "gear"));

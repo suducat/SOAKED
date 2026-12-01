@@ -31,6 +31,9 @@ def main():
     parser.add_argument("back", type=Path)
     args = parser.parse_args()
     atlas = Atlas(args.previous_atlases, "overclock")
+    # The inserted unarmed cels were drawn with the ponytail on the opposite side.
+    for index in (92, 94, 96, 98):
+        atlas.cels[index] = atlas.cels[index].transpose(Image.Transpose.FLIP_LEFT_RIGHT)
     directions = {}
     for direction, source, sequence in (
         ("front", args.front, [0, 1, 2, 6, 4, 5, 3, 7]),
@@ -49,6 +52,8 @@ def main():
         entry["verticalRun"] = deepcopy(directions)
         for direction, walking in (("front", [12, 13, 92, 14, 15, 94]), ("back", [16, 17, 96, 18, 19, 98])):
             entry["jog"][direction] = clip(*walking)
+            idle = atlas.meta["clips"]["idle"][direction]["frames"][0]
+            entry["start"][direction] = clip(idle, *walking[:2])
             entry["run"].pop(f"{direction}:{direction}")
         # Old inserted cels alternate between empty-handed and armed poses.
         entry["run"]["right:right"] = clip(24, 25, 26, 27)

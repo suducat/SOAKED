@@ -94,6 +94,23 @@ test("顶速移动会推进跑步，传送距离不会推进步点", () => {
   assert.equal(clock.phase, before);
 });
 
+test("画面更新较慢时，超载横跑仍逐帧播放完整八帧", () => {
+  const clock = new MotionClock();
+  const input = { ...options, dt: .14, minStridePeriod: .56, gaitFrames: 8 };
+  clock.update(input);
+  const shown = new Set<number>();
+  let previous: number | undefined;
+  for (let i = 1; i <= 20; i++) {
+    clock.update({ ...input, x: i * .9 });
+    if (clock.base !== "run") continue;
+    const frame = Math.floor(clock.phase * 8);
+    if (previous !== undefined && frame !== previous) assert.equal(frame, (previous + 1) % 8);
+    shown.add(frame);
+    previous = frame;
+  }
+  assert.equal(shown.size, 8);
+});
+
 test("动作独立于腿部节奏，技能和装水优先于庆祝", () => {
   assert.equal(
     actionOf({ ...actions, reload: true, celebrate: true }),
@@ -145,4 +162,5 @@ test("锁定上下跑动的朝向，短暂横向摆动不翻转，持续换向�
     assert.equal(facing.update(x, -1, "front", .035), "front");
   assert.equal(facing.update(1, 0, "front", .04), "front");
   assert.equal(facing.update(1, 0, "front", .05), "right");
+  assert.equal(facing.update(0, -1, "right", .016, true), "front");
 });

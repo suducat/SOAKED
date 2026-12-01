@@ -251,11 +251,11 @@ test("雪球按实际位移充能；风暴有位移、限制爆发，在商店�
   assert.equal(b.skill.frost, 0);
 });
 
-test("七名成员与四种初始武器独立；AI 使用技能并正常完成全局", () => {
+test("正式比赛七名成员均以泡沫手炮出场；AI 使用技能并正常完成全局", () => {
   for (const id of CREW_IDS) {
     const m = new Match(false, () => 0.53, true, id, "bucket");
     assert.equal(m.player.crew, id);
-    assert.equal(m.player.weapon, "bucket");
+    assert.ok(m.actors.every(a => a.weapon === "manual" && a.coins === 15));
     m.selectCrew("finn");
     assert.equal(m.player.crew, id);
   }

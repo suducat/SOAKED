@@ -1,6 +1,6 @@
 import { CREW, CREW_IDS, WEAPONS, type CrewId, type Weapon } from "./config.ts";
 import { equipmentImage } from "./equipment-image.ts";
-import { rosterArt, sceneArt } from "./scene-art.ts";
+import { newLobbyArt, rosterArt, sceneArt } from "./scene-art.ts";
 import "./front-scenes.css";
 
 const palette: Record<CrewId, [string, string]> = {
@@ -13,25 +13,30 @@ const palette: Record<CrewId, [string, string]> = {
   overclock: ["#ffca52", "#fff1b4"],
 };
 
+const menuIcons = {
+  start: "▶", training: "⊕", guide: "▤", lab: "◈", settings: "⚙",
+};
 const logo = '<span class="front-logo" aria-label="SOAKED!">SOAKED<span>!</span></span>';
 const selectionArt = new Map<CrewId, { image: HTMLImageElement; ready: Promise<void> }>();
 const artwork = (id: "lobby" | CrewId) =>
-  `<img class="front-art" data-scene="${id}" src="${sceneArt(id)}" alt="" width="1672" height="941" draggable="false">`;
+  `<img class="front-art" data-scene="${id}" ${id === "lobby" && newLobbyArt ? "data-new-lobby" : ""} src="${sceneArt(id)}" alt="" width="1672" height="941" draggable="false">`;
 
 export function lobbyScene() {
+  const nav = (id: keyof typeof menuIcons, text: string) =>
+    `<button type="button" class="${id === "start" ? "front-launch" : "front-link"}" data-action="${id}"><i aria-hidden="true">${menuIcons[id]}</i><span>${text}</span></button>`;
   return `<section class="front-screen front-lobby">
     <div class="front-artwork" aria-hidden="true">${artwork("lobby")}</div>
+    <div class="lobby-settings">${nav("settings", "设置")}</div>
     <main class="front-navigation">
       <h1>${logo}</h1>
-      <p class="front-subtitle">水花小队 <span aria-hidden="true">/</span> 水箱大战</p>
+      <p class="front-subtitle">水箱大战 4V4</p>
       <nav aria-label="游戏菜单">
-        <button type="button" class="front-launch" data-action="start"><i aria-hidden="true">▶</i> 开始比赛</button>
-        <button type="button" class="front-link" data-action="training"><i aria-hidden="true">✦</i> 训练场</button>
-        <button type="button" class="front-link" data-action="guide"><i aria-hidden="true">▤</i> 装备图鉴</button>
-        <button type="button" class="front-link" data-action="settings"><i aria-hidden="true">⚙</i> 设置</button>
+        ${nav("start", "开始比赛")}
+        ${nav("training", "训练场")}
+        ${nav("guide", "玩法向导")}
+        ${nav("lab", "装备图鉴")}
       </nav>
     </main>
-    <footer class="front-controls"><span>4 对 4</span><span class="desktop-hint">WASD 移动 · 鼠标瞄准</span><span class="touch-hint">左摇杆移动 · 右摇杆瞄准射击</span></footer>
   </section>`;
 }
 
@@ -67,11 +72,11 @@ export function loadoutScene(member: CrewId, weapon: Weapon, training: boolean) 
     </nav>
     <section class="front-details" aria-label="角色技能" aria-live="polite">${skillDetails(member)}</section>
     <footer class="front-loadout-footer">
-      <fieldset class="front-weapons"><legend>初始武器</legend>
+      ${training ? `<fieldset class="front-weapons"><legend>训练水具</legend>
         ${Object.entries(WEAPONS).map(([id, spec]) => `<button type="button" data-action="crew-weapon" data-id="${id}" aria-pressed="${id === weapon}">
           <img src="${equipmentImage(id as Weapon)}" alt=""><span>${spec.name}</span>
         </button>`).join("")}
-      </fieldset>
+      </fieldset>` : `<p class="front-starter"><img src="${equipmentImage("manual")}" alt=""> 免费起始水具 · ${WEAPONS.manual.name}</p>`}
       <button type="button" class="front-confirm" data-action="crew-confirm">${training ? "进入训练场" : "确认出战"} <i aria-hidden="true">↗</i></button>
     </footer>
   </section>`;
