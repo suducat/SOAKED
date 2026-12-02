@@ -7,6 +7,13 @@ interface Env {
 }
 
 type Seat = RoomSeat & { index: Team; loaded: boolean; session: string };
+function rejectJoin(code: number, reason: string) {
+  const [client, server] = Object.values(new WebSocketPair());
+  server.accept();
+  server.close(code, reason);
+  return new Response(null, { status: 101, webSocket: client });
+}
+
 type Phase = "lobby" | "loading" | "playing" | "finished" | "ended";
 
 export default {
@@ -82,9 +89,9 @@ export class DuelRoom extends DurableObject<Env> {
     const creating = url.searchParams.get("create") === "1";
     const sockets = this.sockets();
     if (creating && sockets.length) return new Response("Room in use", { status: 409 });
-    if (!creating && !sockets.length) return new Response("Room missing", { status: 404 });
-    if (!creating && (sockets.length !== 1 || this.phase !== "lobby"))
-      return new Response("Room unavailable", { status: 409 });
+    if (!creating && !sockets.length) return rejectJoin(4004, "Room missing");
+    if (!creating && sockets.length !== 1) return rejectJoin(4009, "Room full");
+    if (!creating && this.phase !== "lobby") return rejectJoin(4010, "Room unavailable");
     const index = creating ? 0 : 1;
     if (creating) this.session = crypto.randomUUID();
     const [client, server] = Object.values(new WebSocketPair());

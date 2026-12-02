@@ -21,13 +21,19 @@ export class DuelLink {
     if (url.protocol === "http:") url.protocol = "ws:";
     url.pathname = url.pathname.replace(/\/$/, "") + "/duel/" + room;
     this.socket = new WebSocket(url);
-    const fail = () => {
+    const fail = (reason?: string) => {
       if (this.closed) return;
       this.close();
-      ended(this.code ? "连接已断开。" : "无法连接。请检查房间码、房间状态或网络。");
+      ended(reason ?? (this.code ? "连接已断开。" : "无法连接联机服务。请确认双方打开的是正式游戏网址，再试一次。"));
     };
-    this.socket.addEventListener("close", fail);
-    this.socket.addEventListener("error", fail);
+    this.socket.addEventListener("close", ({ code }) => {
+      const reasons: Partial<Record<number, string>> = {
+        4004: "房间不存在或房主已离开。请确认房间码，或请房主重新建房。",
+        4009: "房间已满。请确认好友席位空着，或请房主重新建房。",
+        4010: "这个房间暂时无法加入。请房主重新建房。",
+      };
+      fail(reasons[code]);
+    });
     this.socket.addEventListener("message", (event) => {
       if (this.closed) return;
       const data = JSON.parse(event.data) as ServerMessage;

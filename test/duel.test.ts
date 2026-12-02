@@ -1,3 +1,4 @@
+import { parseRoomCode } from "../src/duel-protocol.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CREW, ECONOMY, RULES as R, TANKS, WEAPONS } from "../src/config.ts";
@@ -110,4 +111,12 @@ test("正式 4V4 出局扣款按 4% 向下取整、上限 4，并转给击出者
     assert.equal(m.player.coins, ECONOMY.knockout + loss);
     assert.equal(b.out, 0);
   }
+});
+
+test("房间码保留前导零，并接收带空格、连字符和全角数字的粘贴", () => {
+  assert.equal(parseRoomCode(" ０１２-３４５ "), "012345");
+  assert.equal(parseRoomCode("012345"), "012345");
+  assert.equal(parseRoomCode("12345"), undefined);
+  assert.equal(parseRoomCode("0123456"), undefined);
+  assert.equal(parseRoomCode("A12345"), undefined);
 });
