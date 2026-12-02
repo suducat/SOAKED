@@ -458,7 +458,7 @@ function receiveDuel(data: RoomMessage, link: RoomLink) {
       sync.advance(performance.now(), input);
     }, 1000 / 60);
     if (match.duel) announce("单挑开始！", 1);
-    go(match.countdown ? "countdown" : "play");
+    go(match.countdown || sync.joining ? "countdown" : "play");
   }
 }
 
@@ -555,7 +555,7 @@ function paintOverlay() {
     return;
   }
   if (mode === "countdown") {
-    overlay.innerHTML = `<div class="match-countdown" role="status"><strong id="countdown-number">${Math.ceil(match!.countdown)}</strong><span>准备开赛</span></div>`;
+    overlay.innerHTML = `<div class="match-countdown" role="status"><strong id="countdown-number"></strong><span id="countdown-status">准备开赛</span>${duelSync ? '<button data-action="duel-leave">退出房间</button>' : ""}</div>`;
     return;
   }
   if (mode === "duel") {
@@ -1738,12 +1738,16 @@ const tick = (now: number) => {
   last = now;
   if (mode === "countdown" && match) {
     if (!duelSync && !document.hidden) match.step(realElapsed, neutral);
-    if (!match.countdown) {
+    const waiting = !!duelSync?.joining;
+    if (!waiting && !match.countdown) {
       announce("开始！", 0.72);
       go("play");
       return;
     }
-    write("countdown-number", String(Math.ceil(match.countdown)));
+    write("countdown-number", waiting ? "…" : String(Math.ceil(match.countdown)));
+    write("countdown-status", duelSync?.snapshotIssue || (waiting
+      ? duelSync?.host ? "正在等待访客完成同步" : "正在同步比赛状态"
+      : "准备开赛"));
     if (match.countdown > R.matchCountdown - 1.12) view.needsRender = true;
   }
   const wasShopping = mode === "shop";

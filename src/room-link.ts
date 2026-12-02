@@ -16,6 +16,7 @@ type Peer = {
   ping?: number;
   lastPong: number;
   pongStreak?: number;
+  pathJitter?: number;
   ice?: { type: string; protocol: string; remote: string; rtt?: number };
   readingStats?: boolean;
 };
@@ -44,7 +45,7 @@ export class RoomLink {
       const direct = this.direct(id);
       const route = this.routeRtt.get(id);
       return { nickname, path: direct ? this.path(peer) : "WebSocket", ice: peer?.ice,
-        rtt: direct ? peer?.ping : route?.rtt ?? this.ping, jitter: route?.jitter ?? this.jitter,
+        rtt: direct ? peer?.ping : route?.rtt ?? this.ping, jitter: direct ? peer?.pathJitter ?? 0 : route?.jitter ?? this.jitter,
         buffered: direct ? peer?.live?.bufferedAmount : this.socket?.bufferedAmount,
         reliableBuffered: direct ? peer?.reliable?.bufferedAmount : undefined };
     });
@@ -170,14 +171,15 @@ export class RoomLink {
       const live = peer?.live;
       if (peer && live?.readyState === "open") void this.readIce(peer);
       if (live?.readyState === "open" && live.bufferedAmount < 1024) live.send(packet);
-      if (!this.direct(id) && this.lobby?.phase === "playing") this.peerSend(id, packet, true);
+      if (this.lobby?.phase === "playing") this.controlSend(id, packet);
     }
   }
 
   direct(id: string) {
     const peer = this.peers.get(id);
     return peer?.live?.readyState === "open" && peer.reliable?.readyState === "open" &&
-      (peer.pongStreak ?? 0) >= 2 && performance.now() - peer.lastPong < 4500;
+      (peer.pongStreak ?? 0) >= 2 && performance.now() - peer.lastPong < 4500 &&
+      (peer.ping ?? Infinity) < 300 && (peer.pathJitter ?? Infinity) < 120;
   }
 
   status() {
@@ -207,7 +209,7 @@ export class RoomLink {
   }
 
   private newPeer(id: string, initiate: boolean) {
-    if (typeof RTCPeerConnection === "undefined" || import.meta.env.DEV && protocol.has("relay")) return;
+    if (typeof RTCPeerConnection === "undefined" || protocol.has("relay")) return;
     const rtc = new RTCPeerConnection({ iceServers: [{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] }] });
     const peer: Peer = { rtc, pending: [], signals: Promise.resolve(), lastPong: -Infinity };
     this.peers.set(id, peer);
@@ -264,17 +266,19 @@ export class RoomLink {
         if (net === "ping") {
           const pong = JSON.stringify({ net: "pong", sent });
           if (peer?.live?.readyState === "open") peer.live.send(pong);
-          else if (this.socket?.readyState === WebSocket.OPEN) this.send({ type: "relay", to: from, packet: pong });
+          else this.controlSend(from, pong);
         } else if (net === "pong") {
           const rtt = Math.round(performance.now() - sent);
           if (rtt < 0 || rtt > 15_000) return;
-          const previous = this.routeRtt.get(from);
-          this.routeRtt.set(from, { rtt, jitter: previous ? previous.jitter * .8 + Math.abs(rtt - previous.rtt) * .2 : 0 });
           if (peer) {
+            peer.pathJitter = peer.ping === undefined ? 0 : (peer.pathJitter ?? 0) * .75 + Math.abs(rtt - peer.ping) * .25;
             const now = performance.now();
             peer.pongStreak = now - peer.lastPong > 4500 ? 1 : Math.min(2, (peer.pongStreak ?? 0) + 1);
             peer.lastPong = now;
             peer.ping = rtt;
+          } else {
+            const previous = this.routeRtt.get(from);
+            this.routeRtt.set(from, { rtt, jitter: previous ? previous.jitter * .8 + Math.abs(rtt - previous.rtt) * .2 : 0 });
           }
         }
       } catch { /* dropped */ }
@@ -302,10 +306,14 @@ export class RoomLink {
     return "relay";
   }
 
+  controlSend(id: string, packet: string): SendResult {
+    return this.relay(id, packet, true);
+  }
+
   peerSend(id: string, packet: string, reliable = false): SendResult {
     if (!id || id === this.id || packet.length > MAX_ROOM_MESSAGE) return "unavailable";
     let result = this.transmit(id, packet, reliable);
-    if (result === "unavailable") result = this.relay(id, packet, reliable);
+    if (result === "unavailable" || result === "dropped" && reliable) result = this.relay(id, packet, reliable);
     if (!reliable) this.realtime[result]++;
     return result;
   }

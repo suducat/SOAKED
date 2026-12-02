@@ -278,3 +278,55 @@ test("3、4、6 名真人同步经历三轮、两次购买和最终结算", asyn
     }
   }
 });
+
+test("访客收到旧快照或确认丢失时房主保持等待，控制通道恢复后才开局", async () => {
+  const { RoomSync } = await import("../src/room-sync.ts");
+  const players = [{ ...player(0, 0), member: "host" }, { ...player(5, 1), member: "guest" }];
+  const setup = { game: "startup", mode: "team", difficulty: "competitive", players } as const;
+  const members = players.map(p => ({ id: p.member, connected: true }));
+  const links = new Map<string, import("../src/room-link.ts").RoomLink>();
+  let now = 10;
+  let oldPackets = true, dropAck = true, recoveryRequests = 0;
+  const connect = (id: string) => {
+    const send = (to: string, raw: string, control = false) => {
+      const packet = JSON.parse(raw);
+      if (packet.k === "sync" && control) recoveryRequests++;
+      if (packet.k === "applied-state" && dropAck) return;
+      if (id === "host" && packet.k === "state" && oldPackets) delete packet.value.tick;
+      links.get(to)?.onPacket?.(id, JSON.stringify(packet));
+    };
+    const link = {
+      id, host: id === "host", lobby: { host: "host", members },
+      send() {}, peerSend: send, controlSend: (to: string, raw: string) => send(to, raw, true),
+      broadcast: (raw: string) => send("guest", raw),
+    } as unknown as import("../src/room-link.ts").RoomLink;
+    links.set(id, link);
+    return link;
+  };
+  const host = new RoomSync(connect("host"), setup, Match.createRoom(players, 0, "competitive", false), () => {}, () => {}, () => now);
+  const guest = new RoomSync(connect("guest"), setup, Match.createRoom(players, 5, "competitive", false), () => {}, () => {}, () => now);
+  host.match.countdown = guest.match.countdown = 3;
+  host.start(now); guest.start(now);
+  const step = (ticks: number) => {
+    for (let i = 0; i < ticks; i++) {
+      now += 1000 / 60;
+      guest.advance(now, neutral);
+      host.advance(now, neutral);
+    }
+  };
+  step(720);
+  assert.match(guest.snapshotIssue, /不同版本/);
+  assert.equal(guest.metrics.applied, 0);
+  assert.ok(guest.metrics.rejected > 0 && recoveryRequests > 5);
+  assert.equal(host.match.countdown, 3);
+  oldPackets = false;
+  step(60);
+  assert.ok(guest.metrics.applied > 0);
+  assert.equal(host.match.countdown, 3, "没有收到确认时继续等待");
+  dropAck = false;
+  step(290);
+  assert.equal(host.match.countdown, 0);
+  assert.equal(guest.match.countdown, 0);
+  assert.ok(host.match.time > 0 && guest.match.time > 0);
+  assert.equal(guest.joining, false);
+});

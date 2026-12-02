@@ -31,10 +31,11 @@ export function roomDebug(now: number, sync?: RoomSync, link?: RoomLink) {
   panel.textContent = [
     sync.host ? "房主 · 快照发出 / 输入接收" : "访客 · 快照接收 / 输入发出",
     ...paths,
+    ...(sync.snapshotIssue ? [sync.snapshotIssue] : []),
     `快照 ${rate("encoded")} 发/s、${rate("decoded")} 收/s · 输入 ${rate("inputSent")} 包/s、${rate("inputReceived")} Tick/s · 欠输入 ${data.inputUnderflow}`,
     `快照平均 ${mean(data.snapshotBytes, sync.host ? data.encoded : data.decoded)} B · 最大 ${data.maxSnapshotBytes} B`,
     `序号缺口 ${data.gaps} · 迟到/重复 ${data.reordered} · 发端主动丢弃 ${link.realtime.dropped} · 不可发送 ${link.realtime.unavailable} · RTC / WS 已发 ${link.realtime.direct}/${link.realtime.relay}`,
-    `快照解析 ${mean(data.decodeMs, data.decoded)} ms · 应用 ${mean(data.applyMs, data.applied)} ms`,
+    `快照解析 ${mean(data.decodeMs, data.decoded)} ms · 应用 ${mean(data.applyMs, data.applied)} ms · 应用 ${data.applied} / 拒绝 ${data.rejected}`,
     `预测误差 ${data.error.toFixed(2)} · 最大 ${data.maxError.toFixed(2)} · 强制校正 ${rate("resets")}/s`,
     `插值缓冲 ${Math.round(data.buffered)} ms · 断流 ${data.underruns} · FPS ${rate("frames")} · >50 ms 长帧 ${data.longFrames}`,
   ].join("\n");
