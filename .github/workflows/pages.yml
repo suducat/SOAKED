@@ -1,0 +1,50 @@
+name: Publish SOAKED to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: soaked-github-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build -- --base=/SOAKED/
+        env:
+          VITE_DUEL_URL: https://soaked-duel.shadow-king.workers.dev
+      - name: Preserve the existing Rush preview
+        run: |
+          git fetch --depth=1 origin gh-pages
+          git archive FETCH_HEAD preview | tar -x -C dist
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish production site
+        id: deployment
+        uses: actions/deploy-pages@v4
