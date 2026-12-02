@@ -1193,7 +1193,7 @@ export class Match {
     a.clockwork.node = undefined;
     this.zones = this.zones.filter((z) => z.kind !== "time" || z.owner !== a.id);
   }
-  private chooseTimeAction(a: Actor, primary: TimeAction | undefined, slide: boolean, dt: number) {
+  private chooseTimeAction(a: Actor, primary: TimeAction | undefined, slide: boolean, dt: number, time = this.time, predicting = false) {
     const c = a.clockwork, config = crewStats(a, "overclock");
     if (!c || c.energy < 1 || (c.action && primary !== "return")) return;
     const action = primary ?? (slide ? "slide" : c.run >= config.runThreshold ? "run" : undefined);
@@ -1207,11 +1207,11 @@ export class Match {
       run: config.runDuration,
     };
     c.action = action;
-    c.until = this.time + periods[action];
+    c.until = time + periods[action];
     c.recent = action;
-    c.feedbackUntil = this.time + .48;
+    c.feedbackUntil = time + .48;
     c.energy = c.run = 0;
-    this.emit("time-accelerate", a, a.id);
+    if (!predicting) this.emit("time-accelerate", a, a.id);
     return action;
   }
   private updateFinnWater(a: Actor, pool?: boolean) {
@@ -1851,22 +1851,55 @@ export class Match {
     }
     return Number.isFinite(best) ? { at: best, target, tank } : undefined;
   }
-  predictActor(a: Actor, dt: number, input: Input) {
+  predictActor(a: Actor, dt: number, input: Input, time = this.time) {
     if (a.out || a.hose >= 0 || this.countdown > 0) return;
     a.slideCd = Math.max(0, a.slideCd - dt);
-    if (input.slide && !a.slideCd && a.skill.stun <= this.time) {
+    a.boost = Math.max(0, a.boost - dt);
+    a.swap = Math.max(0, a.swap - dt);
+    a.shot = a.shot <= dt + 1e-7 ? 0 : a.shot - dt;
+    if (distance2(a, input.aim) > .01) a.angle = Math.atan2(input.aim.z - a.z, input.aim.x - a.x);
+    if (a.skill.stun > time) {
+      a.vx *= Math.exp(-16 * dt);
+      a.vz *= Math.exp(-16 * dt);
+      this.move(a, dt);
+      return;
+    }
+    const pool = shallow(a);
+    if (a.crew === "finn") {
+      if (!pool || a.skill.frost > 0) a.skill.inWater = false;
+      else if (!a.skill.waterContact && time >= a.skill.waterReady) {
+        a.skill.inWater = true;
+        a.skill.waterReady = time + crewStats(a, "finn").waterCooldown;
+      }
+      a.skill.waterContact = pool;
+    }
+    const c = a.clockwork;
+    const moving = Math.hypot(input.x, input.z);
+    const startSlide = input.slide && !a.slideCd;
+    if (c) {
+      const config = crewStats(a, "overclock");
+      if (c.action && (time >= c.until || c.action === "slide" && !a.slide)) c.action = undefined;
+      c.energy = Math.min(1, c.energy + dt / (c.node && c.node.until > time ? config.activeRecharge : config.recharge));
+      if (c.energy > 1 - 1e-7) c.energy = 1;
+      if (moving < .65 || a.slide || startSlide || a.fill || a.skill.frost) c.run = 0;
+      // Combat and refill can take priority on the authority. Predict only movement actions.
+      if (!input.fire && !a.fill) this.chooseTimeAction(a, undefined, startSlide, dt, time, true);
+    }
+    if (startSlide) {
       a.slide = R.slideTime;
       a.slideCd = R.slideCooldown;
-      a.slideAngle = Math.hypot(input.x, input.z) > .1 ? Math.atan2(input.z, input.x) : a.angle;
+      a.slideAngle = moving > .1 ? Math.atan2(input.z, input.x) : a.angle;
     }
-    const i = a.skill.stun > this.time ? neutral : input;
-    this.moveActor(a, dt, i, Math.hypot(i.x, i.z), shallow(a), weaponStats(a),
-      this.beams.some(b => b.owner === a.id), a.burstUntil > this.time && !a.skill.frost,
-      a.skill.veilUntil > this.time, packCapacity(a), true);
+    const x = a.x, z = a.z, sliding = a.slide > 0;
+    this.moveActor(a, dt, input, moving, pool, weaponStats(a),
+      this.beams.some(b => b.owner === a.id), a.burstUntil > time && !a.skill.frost,
+      a.skill.veilUntil > time, packCapacity(a), true, time);
+    if (c) c.run = moving >= .65 && !sliding && !a.fill && !c.action && !a.skill.frost &&
+      Math.hypot(a.x - x, a.z - z) >= CREW.overclock.runMinSpeed * dt ? c.run + dt : 0;
   }
 
   private moveActor(a: Actor, dt: number, i: Input, moving: number, pool: ReturnType<typeof shallow>,
-    w: ReturnType<typeof weaponStats>, hasBeam: boolean, momentum: boolean, veiled: boolean, reserveCapacity: number, predicting = false) {
+    w: ReturnType<typeof weaponStats>, hasBeam: boolean, momentum: boolean, veiled: boolean, reserveCapacity: number, predicting = false, time = this.time) {
     const c = a.clockwork, timing = CREW.overclock;
     const shoes = gearLevel(a, "shoes") - 1;
     const slowResistance = GEAR.shoes.slow[shoes] ?? 0;
@@ -1877,12 +1910,12 @@ export class Match {
       (a.boost ? R.soapSpeed : 1) *
       (1 + (GEAR.shoes.speed[shoes] ?? 0)) *
       (pool ? 1 - (1 - R.shallowFactor) * (1 - slowResistance) : 1);
-    if (finnSwimming(a, this.time)) speed *= crewStats(a, "finn").waterSpeed;
+    if (finnSwimming(a, time)) speed *= crewStats(a, "finn").waterSpeed;
     if (reserveCapacity) speed *= 1 - R.packPenalty * (a.pack / GEAR.pack.capacity[2]);
-    if (a.slowUntil > this.time) speed *= 1 - (1 - R.hitSlow) * (1 - slowResistance);
-    if (a.skill.swift > this.time) speed *= crewStats(a, "rush").speed;
+    if (a.slowUntil > time) speed *= 1 - (1 - R.hitSlow) * (1 - slowResistance);
+    if (a.skill.swift > time) speed *= crewStats(a, "rush").speed;
     if (veiled) speed *= CREW.shadow.speed;
-    if (shadowReady(a, this.time)) speed *= CREW.shadow.readySpeed;
+    if (shadowReady(a, time)) speed *= CREW.shadow.readySpeed;
     const timeRun = c?.action === "run";
     if (timeRun) speed += Math.min(speed, R.baseSpeed) * (timing.runMultiplier - 1);
     const charging =

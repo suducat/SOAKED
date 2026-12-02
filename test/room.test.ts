@@ -156,3 +156,125 @@ test("实时快照、独立购买和结算在丢包、重复送达及客机重�
   assert.deepEqual(replica.scores, [42, 39]);
   assert.equal(guestsEvents.filter(kind => kind === "finish").length, 1);
 });
+
+test("固定 Tick 在各帧率、延迟和乱序下维持连续预测及远端插值", async t => {
+  const { RoomSync } = await import("../src/room-sync.ts");
+  const players = [{ ...player(0, 0), member: "host" }, { ...player(5, 1), member: "guest" }];
+  let maxBacktrackAcrossCases = 0, maxStepAcrossCases = 0, maxPredictionError = 0;
+  for (const fps of [30, 60, 120, 144]) for (const rtt of [20, 60, 120, 200]) for (const loss of [.01, .05, .10]) {
+    let now = 10, rng = (fps + rtt) >>> 0;
+    const random = () => ((rng = (1664525 * rng + 1013904223) >>> 0) / 2 ** 32);
+    const setup = { game: "motion", mode: "team", difficulty: "competitive", players } as const;
+    const members = players.map(p => ({ id: p.member, connected: true }));
+    const queue: { due: number; to: string; from: string; packet: string }[] = [];
+    const links = new Map<string, import("../src/room-link.ts").RoomLink>();
+    function connect(id: string) {
+      function transmit(to: string, packet: string, reliable = false) {
+        const p = JSON.parse(packet);
+        if (!reliable && p.k === "state" && (random() < loss || now > 2600 && now < 2830)) return;
+        queue.push({ due: now + rtt / 2 + (random() - .25) * 58, to, from: id, packet });
+      }
+      const link = { id, host: id === "host", lobby: { host: "host", members },
+        peerSend: transmit, broadcast: (packet: string) => transmit("guest", packet), send() {} };
+      links.set(id, link as unknown as import("../src/room-link.ts").RoomLink);
+      return links.get(id)!;
+    }
+    const authority = Match.createRoom(players, 0, "competitive", false);
+    const replica = Match.createRoom(players, 5, "competitive", false);
+    for (const a of authority.actors) if (a.id !== 5 && a.id !== 0) a.out = 60;
+    Object.assign(authority.actors[5], { x: 16, z: -17, burstUntil: 10 });
+    Object.assign(authority.actors[0], { x: -15, z: 17 });
+    const h = new RoomSync(connect("host"), setup, authority, () => {}, () => {}, () => now);
+    const g = new RoomSync(connect("guest"), setup, replica, () => {}, () => {}, () => now);
+    h.start(now); g.start(now);
+    let nextStep = now, nextFrame = now, previous: number | undefined, maxBacktrack = 0, maxDisplayStep = 0;
+    let changed = false, slide = false, skill = false, applied = 0;
+    while (now < 3900) {
+      const due = queue.reduce((min, packet) => Math.min(min, packet.due), Infinity);
+      now = Math.min(nextStep, nextFrame, due);
+      for (let i = queue.length - 1; i >= 0; i--) {
+        const p = queue[i];
+        if (p.due > now) continue;
+        queue.splice(i, 1);
+        links.get(p.to)!.onPacket?.(p.from, p.packet);
+      }
+      if (now >= nextStep) {
+        const press = now >= 900 && !slide;
+        slide ||= press;
+        const cast = now >= 3200 && !skill;
+        skill ||= cast;
+        g.advance(now, { ...neutral, x: now < 2900 ? -1 : 0, slide: press, skill: cast, aim: { x: -30, z: -17 } });
+        h.advance(now, { ...neutral, x: 1 });
+        nextStep += 1000 / 60;
+      }
+      if (now >= nextFrame) {
+        nextFrame += 1000 / fps;
+        const authoritativeX = replica.player.x;
+        const pose = g.renderPoses(now)?.[5];
+        assert.equal(replica.player.x, authoritativeX, "渲染不能写回权威坐标");
+        if (pose && now > 500 && now < 1600) {
+          if (previous !== undefined) {
+            maxBacktrack = Math.max(maxBacktrack, pose.x - previous);
+            maxDisplayStep = Math.max(maxDisplayStep, Math.abs(pose.x - previous));
+          }
+          previous = pose.x;
+          changed ||= Math.abs(pose.x - authoritativeX) > .05;
+          applied++;
+        }
+      }
+    }
+    assert.ok(changed && applied > 20, `${fps} FPS / ${rtt} ms 无即时预测`);
+    assert.ok(maxBacktrack < .5, `${fps} FPS / ${rtt} ms 回弹 ${maxBacktrack}`);
+    assert.ok(maxDisplayStep < 2.0, `${fps} FPS / ${rtt} ms 单帧跳动 ${maxDisplayStep}`);
+    assert.equal(g.metrics.resets, 1, `${fps} FPS / ${rtt} ms 仅疾浪闪烁触发强制位置修正`);
+    assert.ok(g.metrics.underruns > 0, "断流应计数");
+    maxBacktrackAcrossCases = Math.max(maxBacktrackAcrossCases, maxBacktrack);
+    maxStepAcrossCases = Math.max(maxStepAcrossCases, maxDisplayStep);
+    maxPredictionError = Math.max(maxPredictionError, g.metrics.maxError);
+  }
+  t.diagnostic(`48 种组合，最大回弹 ${maxBacktrackAcrossCases.toFixed(3)}，最大单帧位移 ${maxStepAcrossCases.toFixed(3)}，含闪烁的最大预测误差 ${maxPredictionError.toFixed(3)}`);
+});
+
+test("3、4、6 名真人同步经历三轮、两次购买和最终结算", async () => {
+  const { RoomSync } = await import("../src/room-sync.ts");
+  for (const count of [3, 4, 6]) {
+    let now = 10;
+    const slots = [0, 4, 1, 5, 2, 6];
+    const players = slots.slice(0, count).map((id, i) => ({
+      ...player(id, id < 4 ? 0 : 1), member: String(i),
+    }));
+    const setup = { game: "rounds", mode: "team", difficulty: "competitive", players } as const;
+    const members = players.map(p => ({ id: p.member, connected: true }));
+    const links = new Map<string, import("../src/room-link.ts").RoomLink>();
+    const syncs = players.map(p => {
+      const send = (to: string, packet: string) => links.get(to)?.onPacket?.(p.member, packet);
+      const link = {
+        id: p.member, host: p.id === 0, lobby: { host: "0", members }, send() {}, peerSend: send,
+        broadcast(packet: string) { for (const guest of players.slice(1)) send(guest.member, packet); },
+      } as unknown as import("../src/room-link.ts").RoomLink;
+      links.set(p.member, link);
+      const game = Match.createRoom(players, p.id, "competitive", false);
+      return new RoomSync(link, setup, game, () => {}, () => {}, () => now);
+    });
+    const [host, ...guests] = syncs;
+    for (const sync of syncs) sync.start(now);
+    const rounds = new Set<number>();
+    for (let tick = 0; tick < 14500 && host.match.winner === null; tick++) {
+      now += 1000 / 60;
+      for (const guest of guests) guest.advance(now, neutral);
+      host.advance(now, neutral);
+      if (host.match.shop.phase === "buy" && guests.every(g => g.match.shop.phase === "buy" &&
+          g.match.shop.round === host.match.shop.round) && !rounds.has(host.match.shop.round)) {
+        rounds.add(host.match.shop.round);
+        for (const sync of syncs) sync.action({ action: "ready" });
+      }
+    }
+    assert.equal(host.match.round, 3);
+    assert.deepEqual([...rounds], [1, 2]);
+    assert.notEqual(host.match.winner, null);
+    for (const guest of guests) {
+      assert.equal(guest.match.winner, host.match.winner);
+      assert.deepEqual(guest.match.scores, host.match.scores);
+    }
+  }
+});

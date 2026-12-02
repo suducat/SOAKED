@@ -62,5 +62,5 @@ export type ShopAction =
   | { action: "weapon"; weapon: string };
 
 export function importantEvent(event: Event) {
-  return event.kind.startsWith("supply-") || ["highlight", "finish", "surge", "flag", "return", "shadow-return", "time-rewind", "purchase"].includes(event.kind);
+  return event.kind.startsWith("supply-") || ["highlight", "finish", "surge", "flag", "return", "shadow-return", "time-rewind", "skill-rush", "purchase"].includes(event.kind);
 }

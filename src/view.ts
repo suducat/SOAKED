@@ -1,3 +1,4 @@
+import type { VisualPose } from "./room-sync.ts";
 import { crewStats } from "./growth.ts";
 import { avatar, poseAvatar, type Avatar } from "./character.ts";
 import { prepareComic, setComicMultisampling, upgradeComic } from "./comic-actor.ts";
@@ -176,6 +177,7 @@ export class View {
   shade = new T.Color();
   meshCursor = 0;
   markers: HTMLElement;
+  private readonly posedActors: Actor[] = [];
   private nicknameWidth = 0;
   private nicknameHeight = 0;
   private readonly nicknames: (HTMLElement | undefined)[] = [];
@@ -616,6 +618,7 @@ export class View {
     this.debugNozzle(false);
     this.clearAvatars();
     this.avatars = [];
+    this.posedActors.length = 0;
     this.markers.replaceChildren();
     for (const node of this.nicknames) node?.remove();
     this.nicknames.length = 0;
@@ -630,10 +633,11 @@ export class View {
     this.muzzleCache.clear();
   }
 
-  prepareCamera(dt: number, match: Match, blend = 1) {
+  prepareCamera(dt: number, match: Match, blend = 1, pose?: VisualPose) {
     const p = match.player;
+    const motion = pose ?? p;
     const dynamic = this.dynamicCamera;
-    const speed = Math.hypot(p.vx, p.vz);
+    const speed = Math.hypot(motion.vx, motion.vz);
     const rush = clamp(
       (speed - R.baseSpeed * 0.9) / (R.speedLimit - R.baseSpeed),
       0,
@@ -660,7 +664,7 @@ export class View {
       this.speedFade = streakStrength;
     }
     if (streakStrength && p) {
-      const angle = `${(Math.round(Math.atan2(p.vz * 0.82, p.vx) * 8) / 8).toFixed(3)}rad`;
+      const angle = `${(Math.round(Math.atan2(motion.vz * 0.82, motion.vx) * 8) / 8).toFixed(3)}rad`;
       if (angle !== this.lastSpeedAngle) {
         this.markers.style.setProperty("--speed-angle", angle);
         this.lastSpeedAngle = angle;
@@ -672,9 +676,9 @@ export class View {
     const distance = 28 + fast + slide + burstZoom;
     const lead = dynamic ? 0.19 + rush * 0.13 : 0;
     const targetX =
-      T.MathUtils.lerp(p.previous.x, p.x, blend) * 0.83 + p.vx * lead;
+      (pose?.x ?? T.MathUtils.lerp(p.previous.x, p.x, blend)) * 0.83 + motion.vx * lead;
     const targetZ =
-      T.MathUtils.lerp(p.previous.z, p.z, blend) * 0.86 + p.vz * lead;
+      (pose?.z ?? T.MathUtils.lerp(p.previous.z, p.z, blend)) * 0.86 + motion.vz * lead;
     const alpha = 1 - Math.exp(-dt * 7.2);
     this.focus.x += (targetX - this.focus.x) * alpha;
     this.focus.z += (targetZ - this.focus.z) * alpha;
@@ -696,7 +700,7 @@ export class View {
     );
     this.camera.lookAt(this.focus);
     if (p && dynamic && this.motion > 0) {
-      const lean = clamp(p.vx / R.speedLimit, -1, 1) * rush * 0.039;
+      const lean = clamp(motion.vx / R.speedLimit, -1, 1) * rush * 0.039;
       this.camera.rotateZ(
         lean * this.motion + Math.sin(this.clock * 42) * j * 0.042,
       );
@@ -955,6 +959,7 @@ export class View {
     celebrate = false,
     cursor?: Point,
     trigger = false,
+    poses?: readonly VisualPose[],
   ) {
     this.needsRender = false;
     if (!paused) this.clock += dt;
@@ -986,9 +991,9 @@ export class View {
       if (!a) continue;
       const v = this.avatars[i];
       v.root.position.set(
-        T.MathUtils.lerp(a.previous.x, a.x, blend),
+        poses?.[i]?.x ?? T.MathUtils.lerp(a.previous.x, a.x, blend),
         0,
-        T.MathUtils.lerp(a.previous.z, a.z, blend),
+        poses?.[i]?.z ?? T.MathUtils.lerp(a.previous.z, a.z, blend),
       );
       const pos = v.root.position;
       this.actorBounds.center.set(pos.x, 1.15, pos.z);
@@ -1025,9 +1030,11 @@ export class View {
             : 0
           : 0;
       const winner = celebrate && match?.winner === a.team && !a.out;
+      const pose = poses?.[i];
+      const animated = pose ? Object.assign(this.posedActors[i] ??= { ...a }, a, pose) : a;
       poseAvatar(
         v,
-        a,
+        animated,
         !paused || winner ? dt : 0,
         time,
         cast,

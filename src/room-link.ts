@@ -2,7 +2,8 @@ import { MAX_ROOM_MESSAGE, RECONNECT_MS, type Lobby, type RoomMessage, type Sign
 
 const endpoint = import.meta.env.VITE_DUEL_URL as string | undefined;
 export const roomAvailable = !!endpoint && import.meta.env.MODE !== "offline";
-const REALTIME_LIMIT = 24_000;
+const REALTIME_LIMIT = 8_000;
+type SendResult = "direct" | "relay" | "dropped" | "unavailable";
 const RELIABLE_LIMIT = 256_000;
 const protocol = new URLSearchParams(location.search);
 
@@ -14,6 +15,9 @@ type Peer = {
   signals: Promise<void>;
   ping?: number;
   lastPong: number;
+  pongStreak?: number;
+  ice?: { type: string; protocol: string; remote: string; rtt?: number };
+  readingStats?: boolean;
 };
 
 export class RoomLink {
@@ -32,6 +36,40 @@ export class RoomLink {
   ping?: number;
   onPacket?: (from: string, packet: string) => void;
   bytes = { sent: 0, received: 0 };
+  readonly realtime = { direct: 0, relay: 0, dropped: 0, unavailable: 0 };
+  diagnostics() {
+    const peers = this.lobby?.members.filter(p => p.connected && p.id !== this.id && (this.host || p.id === this.lobby!.host)) ?? [];
+    return peers.map(({ id, nickname }) => {
+      const peer = this.peers.get(id);
+      const direct = this.direct(id);
+      const route = this.routeRtt.get(id);
+      return { nickname, path: direct ? this.path(peer) : "WebSocket", ice: peer?.ice,
+        rtt: direct ? peer?.ping : route?.rtt ?? this.ping, jitter: route?.jitter ?? this.jitter,
+        buffered: direct ? peer?.live?.bufferedAmount : this.socket?.bufferedAmount,
+        reliableBuffered: direct ? peer?.reliable?.bufferedAmount : undefined };
+    });
+  }
+
+  private path(peer?: Peer) {
+    if (!peer?.ice) return "WebRTC";
+    return [peer.ice.type, peer.ice.remote].includes("relay") ? "TURN RELAY" : "P2P DIRECT";
+  }
+
+  private async readIce(peer: Peer) {
+    if (peer.readingStats) return;
+    peer.readingStats = true;
+    try {
+      const stats = await peer.rtc.getStats();
+      let selected: string | undefined;
+      stats.forEach(report => { if (report.type === "transport") selected = report.selectedCandidatePairId; });
+      if (!selected) return;
+      const pair = stats.get(selected);
+      const local = pair && stats.get(pair.localCandidateId), remote = pair && stats.get(pair.remoteCandidateId);
+      if (local && remote) peer.ice = { type: local.candidateType, protocol: local.protocol,
+        remote: remote.candidateType, rtt: pair.currentRoundTripTime === undefined ? undefined : pair.currentRoundTripTime * 1000 };
+    } catch { /* Optional browser statistics. */ }
+    finally { peer.readingStats = false; }
+  }
   jitter = 0;
   private lastRtt?: number;
 
@@ -128,7 +166,9 @@ export class RoomLink {
       (this.host || p.id === this.lobby!.host)) ?? [];
     const packet = JSON.stringify({ net: "ping", sent: now });
     for (const { id } of peers) {
-      const live = this.peers.get(id)?.live;
+      const peer = this.peers.get(id);
+      const live = peer?.live;
+      if (peer && live?.readyState === "open") void this.readIce(peer);
       if (live?.readyState === "open" && live.bufferedAmount < 1024) live.send(packet);
       if (!this.direct(id) && this.lobby?.phase === "playing") this.peerSend(id, packet, true);
     }
@@ -137,17 +177,17 @@ export class RoomLink {
   direct(id: string) {
     const peer = this.peers.get(id);
     return peer?.live?.readyState === "open" && peer.reliable?.readyState === "open" &&
-      performance.now() - peer.lastPong < 3500;
+      (peer.pongStreak ?? 0) >= 2 && performance.now() - peer.lastPong < 4500;
   }
 
   status() {
     if (this.reconnecting) return "正在重连…";
     if (!this.code || !this.lobby) return "正在连接…";
     const peers = this.lobby.members.filter(p => p.id !== this.id && p.connected && (this.host || p.id === this.lobby!.host));
-    const direct = peers.filter(p => this.direct(p.id));
     const rtts = peers.map(p => this.direct(p.id) ? this.peers.get(p.id)?.ping ?? this.ping : this.routeRtt.get(p.id)?.rtt ?? this.ping).filter((p): p is number => p !== undefined);
     const rtt = rtts.length ? Math.max(...rtts) : this.ping;
-    const path = direct.length && direct.length === peers.length ? "P2P DIRECT" : direct.length ? "P2P DIRECT / CLOUD RELAY" : "CLOUD RELAY";
+    const paths = new Set(peers.map(p => this.direct(p.id) ? this.path(this.peers.get(p.id)) : "CLOUD RELAY"));
+    const path = [...paths].join(" / ") || "CLOUD RELAY";
     const jitter = Math.max(this.jitter, ...peers.map(p => this.routeRtt.get(p.id)?.jitter ?? 0));
     return `${path} · Ping ${rtt === undefined ? "…" : rtt + " ms"}${(rtt ?? 0) > 200 || jitter > 65 ? " · 网络不稳定" : ""}`;
   }
@@ -231,7 +271,9 @@ export class RoomLink {
           const previous = this.routeRtt.get(from);
           this.routeRtt.set(from, { rtt, jitter: previous ? previous.jitter * .8 + Math.abs(rtt - previous.rtt) * .2 : 0 });
           if (peer) {
-            peer.lastPong = performance.now();
+            const now = performance.now();
+            peer.pongStreak = now - peer.lastPong > 4500 ? 1 : Math.min(2, (peer.pongStreak ?? 0) + 1);
+            peer.lastPong = now;
             peer.ping = rtt;
           }
         }
@@ -243,29 +285,44 @@ export class RoomLink {
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
   }
 
-  private transmit(id: string, packet: string, reliable: boolean) {
+  private transmit(id: string, packet: string, reliable: boolean): SendResult {
     const peer = this.peers.get(id);
     const channel = reliable ? peer?.reliable : peer?.live;
-    if (!channel || !this.direct(id)) return false;
-    if (channel.bufferedAmount >= (reliable ? RELIABLE_LIMIT : REALTIME_LIMIT)) return !reliable;
-    try { channel.send(packet); this.bytes.sent += packet.length; return true; }
-    catch { return false; }
+    if (!channel || !this.direct(id)) return "unavailable";
+    if (channel.bufferedAmount >= (reliable ? RELIABLE_LIMIT : REALTIME_LIMIT)) return "dropped";
+    try { channel.send(packet); this.bytes.sent += packet.length; return "direct"; }
+    catch { return "unavailable"; }
   }
 
-  peerSend(id: string, packet: string, reliable = false) {
-    if (!id || id === this.id || packet.length > MAX_ROOM_MESSAGE || this.transmit(id, packet, reliable)) return;
-    if ((this.socket?.bufferedAmount ?? Infinity) > (reliable ? RELIABLE_LIMIT : REALTIME_LIMIT)) return;
+  private relay(to: string, packet: string, reliable: boolean, direct?: string[]): SendResult {
+    if (this.socket?.readyState !== WebSocket.OPEN) return "unavailable";
+    if (this.socket.bufferedAmount >= (reliable ? RELIABLE_LIMIT : REALTIME_LIMIT)) return "dropped";
+    this.send({ type: "relay", to, direct, packet });
     this.bytes.sent += packet.length;
-    this.send({ type: "relay", to: id, packet });
+    return "relay";
+  }
+
+  peerSend(id: string, packet: string, reliable = false): SendResult {
+    if (!id || id === this.id || packet.length > MAX_ROOM_MESSAGE) return "unavailable";
+    let result = this.transmit(id, packet, reliable);
+    if (result === "unavailable") result = this.relay(id, packet, reliable);
+    if (!reliable) this.realtime[result]++;
+    return result;
   }
 
   broadcast(packet: string) {
-    if (packet.length > MAX_ROOM_MESSAGE) return;
-    const peers = this.lobby?.members.filter(p => p.id !== this.id && p.connected) ?? [];
-    const direct = peers.filter(p => this.transmit(p.id, packet, false)).map(p => p.id);
-    if (direct.length === peers.length || (this.socket?.bufferedAmount ?? Infinity) > REALTIME_LIMIT) return;
-    this.bytes.sent += packet.length;
-    this.send({ type: "relay", to: "*", direct, packet });
+    const excluded: string[] = [];
+    let relayPeers = 0;
+    for (const p of this.lobby?.members ?? []) {
+      if (p.id === this.id || !p.connected) continue;
+      const result = packet.length > MAX_ROOM_MESSAGE ? "dropped" : this.transmit(p.id, packet, false);
+      if (result === "unavailable") relayPeers++;
+      else {
+        excluded.push(p.id);
+        this.realtime[result]++;
+      }
+    }
+    if (relayPeers) this.realtime[this.relay("*", packet, false, excluded)] += relayPeers;
   }
 
   forgetToken() {

@@ -1,3 +1,4 @@
+import { roomDebug } from "./room-debug.ts";
 import { crewStats, skillLevel, weaponLevel, weaponStats } from "./growth.ts";
 import { DIFFICULTY, SUPPLY, tankEfficiency, tankLoad, type Difficulty } from "./season.ts";
 import "./match-hud.css";
@@ -146,6 +147,7 @@ try {
 } catch { /* storage is optional */ }
 let duelLink: RoomLink | undefined;
 let duelSync: RoomSync | undefined;
+const debugRoom = new URLSearchParams(location.search).has("netdebug");
 let duelNotice = "";
 let duelTimer = 0;
 let duelCode = "";
@@ -277,6 +279,7 @@ function leaveDuel() {
   duelLink?.close(true);
   duelLink = undefined;
   duelSync = undefined;
+  if (debugRoom) roomDebug(0);
   returningToRoom = false;
 }
 
@@ -405,6 +408,7 @@ function returnToRoom() {
   clearInterval(duelTimer);
   duelSync?.close();
   duelSync = undefined;
+  if (debugRoom) roomDebug(0);
   view?.leaveMatch();
   match = null;
   go("duel");
@@ -1839,12 +1843,17 @@ const tick = (now: number) => {
     mode === "shop" ||
     mode === "result" ||
     mode === "loading";
+  if (debugRoom && duelSync) {
+    duelSync.recordFrame(realElapsed);
+    roomDebug(now, duelSync, duelLink);
+  }
+  const poses = duelSync?.renderPoses(now);
   const blend = playingDuel ? duelSync!.blend(performance.now()) : acc / FIXED_STEP;
   if (!paused) view.updateQuality(realElapsed, now);
   if (view.needsRender || now < celebrationUntil || !paused) {
     const renderDt = Math.min(0.1, (now - lastPaint) / 1000);
     if (!paused || match.time === 0)
-      view.prepareCamera(paused ? 0 : renderDt, match, blend);
+      view.prepareCamera(paused ? 0 : renderDt, match, blend, poses?.[match.player.id]);
     const aimPoint = touchMode ? touchAim(match.player) : view.pick(mx, my);
     if (!paused) {
       const cursor = touchMode ? view.aimScreen(aimPoint) : undefined;
@@ -1873,6 +1882,7 @@ const tick = (now: number) => {
       mode === "result",
       aimPoint,
       mode === "play" && (fire || touchFiring),
+      poses,
     );
     if (import.meta.env.DEV) animationInspector?.update();
     lastPaint = now;
