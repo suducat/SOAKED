@@ -1533,11 +1533,13 @@ export class Match {
         z = h.z + ((z - h.z) * R.hoseRadius) / d;
       }
     }
+    let resolved = false;
     const resolve = (b: Point, r: number) => {
       const dx = x - b.x,
         dz = z - b.z;
       const squared = dx * dx + dz * dz;
       if (squared >= r * r) return;
+      resolved = true;
       const d = Math.sqrt(squared);
       const nx = d > 1e-7 ? dx / d : Math.cos(a.angle);
       const nz = d > 1e-7 ? dz / d : Math.sin(a.angle);
@@ -1550,11 +1552,15 @@ export class Match {
       }
     };
     for (let pass = 0; pass < 2; pass++) {
+      resolved = false;
       for (const b of blockers) resolve(b, b.r + R.bodyRadius);
       for (const b of this.actors)
         if (b.id !== a.id && !b.out) resolve(b, R.bodyRadius * 1.55);
-      x = clamp(x, -R.halfX + 0.62, R.halfX - 0.62);
-      z = clamp(z, -R.halfZ + 0.62, R.halfZ - 0.62);
+      const clampedX = clamp(x, -R.halfX + 0.62, R.halfX - 0.62);
+      const clampedZ = clamp(z, -R.halfZ + 0.62, R.halfZ - 0.62);
+      if (!resolved && clampedX === x && clampedZ === z) break;
+      x = clampedX;
+      z = clampedZ;
     }
     ({ x, z } = movePastWalls(a, x, z));
     a.x = x;
@@ -2193,11 +2199,11 @@ export class Match {
       nav = { blocked: 0, failed: [], resetAt: 0 };
       this.botNav.set(a.id, nav);
     }
-    const intendsToMove = Math.hypot(input.x, input.z) >= 0.25;
+    const intendsToMove = input.x * input.x + input.z * input.z >= 0.25 ** 2;
     const interrupted = a.out || a.fill || a.slide || a.hose >= 0 ||
       a.skill.frost > 0 || a.skill.stun > this.time;
-    const progress = distance(a, a.previous);
-    nav.blocked = intendsToMove && !interrupted && progress < 0.6 * dt ? nav.blocked + dt : 0;
+    nav.blocked = intendsToMove && !interrupted && distance2(a, a.previous) < (0.6 * dt) ** 2
+      ? nav.blocked + dt : 0;
     if (nav.blocked >= 0.6) {
       nav.failed = [...nav.failed.slice(-1), { ...a.navPoint }];
       nav.resetAt = this.time + 3;
@@ -2482,11 +2488,11 @@ export class Match {
         a.navAt = this.time + (next ? .5 + .037 * a.id : .65 + .027 * a.id);
         a.navPoint = next ?? destination;
       }
-      const angle = Math.atan2(a.navPoint.z - a.z, a.navPoint.x - a.x);
-      const waypointDistance = distance(a, a.navPoint);
-      const pace = Math.min(i.fire || i.press ? 0.67 : 1, waypointDistance / 0.95);
-      i.x = Math.cos(angle) * pace;
-      i.z = Math.sin(angle) * pace;
+      const dx = a.navPoint.x - a.x, dz = a.navPoint.z - a.z;
+      const waypointDistance = Math.hypot(dx, dz);
+      const pace = Math.min(1 / .95, (i.fire || i.press ? .67 : 1) / (waypointDistance || 1));
+      i.x = dx * pace;
+      i.z = dz * pace;
       if (a.boost > 0 && !i.fire && waypointDistance > 6)
         i.slide = a.slideCd === 0;
     }

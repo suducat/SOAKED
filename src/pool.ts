@@ -12,9 +12,11 @@ export function poolRadii(pool: Pool): readonly number[] {
 export function insidePool(point: Position, pool: Pool) {
   const x = point.x - pool.x,
     z = point.z - pool.z;
+  const side = Math.abs(x) - pool.w / 2;
+  const end = Math.abs(z) - pool.d / 2;
+  if (side >= 0 || end >= 0) return false;
   const radius = poolRadii(pool)[z < 0 ? (x < 0 ? 0 : 1) : x < 0 ? 3 : 2];
-  const dx = Math.abs(x) - pool.w / 2 + radius;
-  const dz = Math.abs(z) - pool.d / 2 + radius;
-  if (dx >= radius || dz >= radius) return false;
+  const dx = side + radius;
+  const dz = end + radius;
   return dx <= 0 || dz <= 0 || dx * dx + dz * dz < radius * radius;
 }
