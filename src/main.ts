@@ -1,3 +1,5 @@
+import { crewStats, skillLevel, weaponLevel, weaponStats } from "./growth.ts";
+import { DIFFICULTY, SUPPLY, tankEfficiency, tankLoad, type Difficulty } from "./season.ts";
 import "./match-hud.css";
 import { createLoadingScene, type LoadingProgress, type LoadingStep } from "./loading-scene.ts";
 import { scenePortrait as crewPortrait } from "./scene-art.ts";
@@ -30,7 +32,7 @@ import { Sound } from "./audio.ts";
 import { DuelLink, DuelSync, duelAvailable } from "./duel.ts";
 import { parseRoomCode, type ServerMessage } from "./duel-protocol.ts";
 import { poolRadii } from "./pool.ts";
-import { lobbyScene, loadoutScene, switchLoadoutMember } from "./front-scenes.ts";
+import { difficultyScene, lobbyScene, loadoutScene, switchLoadoutMember } from "./front-scenes.ts";
 
 import { guideScene, labScene, resultScene, weaponStationScene, type Category } from "./competition-ui.ts";
 import { HIGHLIGHTS } from "./highlights.ts";
@@ -133,6 +135,11 @@ let match: Match | null = null;
 let selected: CrewId = import.meta.env.MODE === "crew-preview" ? "rush" : "steam";
 let selectedWeapon: Weapon = "manual";
 let selectionTraining = false;
+let difficulty: Difficulty = "competitive";
+try {
+  const saved = localStorage.getItem("soaked-difficulty");
+  if (saved && Object.hasOwn(DIFFICULTY, saved)) difficulty = saved as Difficulty;
+} catch { /* storage is optional */ }
 let duelLink: DuelLink | undefined;
 let duelSync: DuelSync | undefined;
 let duelNotice = "";
@@ -142,6 +149,7 @@ let duelLoadout: Loadout = { crew: "steam", weapon: "manual" };
 let mode:
   | "duel"
   | "crew"
+  | "difficulty"
   | "menu"
   | "play"
   | "countdown"
@@ -243,6 +251,7 @@ function go(next: typeof mode) {
   hud.hidden =
     !match ||
     mode === "menu" ||
+    mode === "difficulty" ||
     mode === "duel" ||
     mode === "crew" ||
     mode === "guide" ||
@@ -284,7 +293,7 @@ async function start(training: boolean, online?: DuelSync) {
   sound.init();
   go("loading");
   const active = () => loading === sequence && mode === "loading" && !controller.signal.aborted;
-  const nextMatch = online?.match ?? new Match(training, Math.random, true, selected, selectedWeapon);
+  const nextMatch = online?.match ?? new Match(training, Math.random, true, selected, selectedWeapon, difficulty);
   const cancelled = new Promise<void>(resolve =>
     controller.signal.addEventListener("abort", () => resolve(), { once: true }));
   let timer = 0;
@@ -339,6 +348,7 @@ async function start(training: boolean, online?: DuelSync) {
   sequence.report("scene");
   hud.replaceChildren();
   mapAt = boardAt = 0;
+  boardMarkup = "";
   clipKey = "";
   hitStreak = 0;
   resultAt = 0;
@@ -506,6 +516,10 @@ function paintOverlay() {
     overlay.innerHTML = lobbyScene(import.meta.env.MODE !== "offline");
     return;
   }
+  if (mode === "difficulty") {
+    overlay.innerHTML = difficultyScene(difficulty);
+    return;
+  }
   if (mode === "crew") {
     overlay.innerHTML = loadoutScene(selected, selectedWeapon, selectionTraining);
     preloadLoadout();
@@ -572,6 +586,8 @@ const types = {
   weapon: "水枪装备",
   gear: "随身装备",
   gadget: "战术道具",
+  skill: "角色成长",
+  "weapon-upgrade": "水具成长",
 };
 function paintCard(index: number, replacement = false) {
   if (!match) return;
@@ -583,9 +599,9 @@ function paintCard(index: number, replacement = false) {
   else delete card.dataset.level;
   if (replacement || !card.firstElementChild)
     card.innerHTML = o
-      ? `<small>${types[o.type]}${o.level ? " · LV." + o.level : ""}</small>
-      <i class="card-icon" aria-hidden="true"><img src="${o.type === "weapon" || o.id === "coat" || o.id === "goggles" ? equipmentImage(o.id as Weapon | "coat" | "goggles") : cardArt(o.id)}" alt=""></i>
-      <strong>${o.name}</strong><span>${o.description}</span>
+      ? `<small>${types[o.type]}${o.from ? ` · LV.${o.level! - 1} → LV.${o.level}` : o.level ? " · LV." + o.level : ""}</small>
+      <i class="card-icon" aria-hidden="true"><img src="${o.type === "skill" && match.player.crew ? crewPortrait(match.player.crew) : o.type === "weapon" || o.type === "weapon-upgrade" || o.id === "coat" || o.id === "goggles" ? equipmentImage(o.id as Weapon | "coat" | "goggles") : cardArt(o.id)}" alt=""></i>
+      <strong>${o.name}</strong><span>${o.from ? `<small class="card-before">${o.from}</small>` : ""}${o.description}</span>
       <footer><b>◆ ${o.cost}</b><em></em></footer>`
       : "<strong>本轮商品已选完</strong>";
   const status = o ? unavailable(match.player, o) : "无商品";
@@ -615,7 +631,8 @@ function paintShopClock() {
     '[data-action="refresh"]',
   )!;
   refresh.disabled = !stage.canRefresh || stage.phase !== "buy";
-  refresh.textContent = stage.canRefresh ? "全刷 · 1" : "全刷 · 0";
+  const refreshText = stage.canRefresh ? "全刷 · 1" : "全刷 · 0";
+  if (refresh.textContent !== refreshText) refresh.textContent = refreshText;
 }
 function readyShop() {
   const stage = match!.shop;
@@ -652,7 +669,11 @@ function setupHUD() {
     <div class="weapon-row"><b id="weapon"></b><span><strong id="water-count"></strong><small id="water-max"></small></span></div>
     <div id="clips" class="clips"></div><div class="kit-row"><span id="pack"></span><span id="gadget"></span></div>
   </section>
-  <aside class="match-map"><canvas id="map" class="minimap" width="225" height="144" aria-label="小地图"></canvas>
+  <aside class="match-map">
+  <div id="tank-resistance" class="season-meter" hidden></div>
+  <div id="supply-hud" class="season-meter supply-meter" hidden><b>SPLASH SUPPLY</b><small id="supply-boost"></small>
+    <div class="vitals-meter"><i id="supply-fill"></i></div><small id="supply-durability"></small></div>
+  <canvas id="map" class="minimap" width="225" height="144" aria-label="小地图"></canvas>
   <div class="personal-stats" aria-label="个人战绩与水花币">
     <span title="使对手出局">K <b id="personal-k"></b></span><span title="自身出局">D <b id="personal-d"></b></span>
     <span title="助攻">A <b id="personal-a"></b></span><span title="有效注水">TANK <b id="personal-tank"></b></span>
@@ -691,7 +712,7 @@ function paintHUD() {
     }
   }
   const a = match.player,
-    w = WEAPONS[a.weapon];
+    w = weaponStats(a);
   if (match.duel) write("duel-hud-status", duelStatus());
   for (const i of [0, 1] as const) {
     write("score" + i, scoreText(match.scores[i]));
@@ -716,7 +737,7 @@ function paintHUD() {
   write("momentum-value", duration ? duration.toFixed(1) + "s" : "");
   get("momentum-meter").parentElement!.dataset.burst = duration ? "active" : "charge";
   fillMeter("momentum-meter", energy);
-  const c = a.crew ? CREW[a.crew] : undefined;
+  const c = a.crew ? crewStats(a, a.crew) : undefined;
   const skillHud = get("crew-hud");
   skillHud.hidden = !c;
   if (c) {
@@ -729,7 +750,8 @@ function paintHUD() {
     const color = "#" + c.color.toString(16).padStart(6, "0");
     if (skillHud.style.getPropertyValue("--crew-ink") !== color) skillHud.style.setProperty("--crew-ink", color);
     write("crew-hud-icon", c.icon);
-    write("crew-hud-name", c.active);
+    write("crew-hud-name", a.crew && !match.duel ?
+      `${c.active} · LV.${skillLevel(a, a.crew, "active")} / 被动 LV.${skillLevel(a, a.crew, "passive")}` : c.active);
     write("crew-hud-seconds", seconds ? String(Math.ceil(seconds)) : "");
     write("crew-hud-state", issue && issue !== "冷却中" ? issue : issue || (touchMode ? "技能键" : "右键 · 就绪"));
     fillMeter("crew-hud", 1 - Math.min(1, seconds / c.cooldown));
@@ -765,7 +787,7 @@ function paintHUD() {
   write("wet-value", Math.ceil(a.wet) + "%");
   fillMeter("wet-meter", a.wet / R.wetMax);
   get("wet-meter").parentElement!.dataset.wet = a.wet >= 80 ? "danger" : a.wet >= 60 ? "warning" : "fresh";
-  write("weapon", a.hose >= 0 ? "固定水管" : w.name);
+  write("weapon", a.hose >= 0 ? "固定水管" : w.name + (match.duel ? "" : ` · LV.${weaponLevel(a)}`));
   const weaponArt = get<HTMLImageElement>("hud-weapon-art");
   weaponArt.hidden = a.hose >= 0;
   const art = equipmentImage(a.weapon);
@@ -781,21 +803,22 @@ function paintHUD() {
           : String(Math.floor(a.clips[a.clip])),
   );
   write("water-max", match.surge || a.hose >= 0 ? "" : " / " + w.capacity);
-  const key =
-    a.hose + ":" + a.weapon +
-    ":" +
-    a.clip +
-    ":" +
-    a.clips.map((v) => pct(v, w.capacity)).join(",");
+  const clips = get("clips");
+  const key = `${a.hose}:${a.weapon}:${a.clips.length}`;
   if (clipKey !== key) {
     clipKey = key;
-    get("clips").innerHTML =
-      (a.hose >= 0 ? [] : a.clips)
-        .map(
-          (v, i) =>
-            `<div class="clip ${a.weapon === "bucket" ? "clip-bucket" : ""} ${i === a.clip ? "active" : ""}" title="${a.weapon === "bucket" ? "储水桶" : "弹夹 " + (i + 1)} · ${Math.floor(v)}"><div class="clip-water" style="height:${pct(v, w.capacity)}%"></div></div>`,
-        )
-        .join("") + (a.hose < 0 && a.clips.length > 1 ? "<kbd>R</kbd>" : "");
+    clips.innerHTML = (a.hose >= 0 ? [] : a.clips)
+      .map(() => `<div class="clip ${a.weapon === "bucket" ? "clip-bucket" : ""}"><div class="clip-water"></div></div>`)
+      .join("") + (a.hose < 0 && a.clips.length > 1 ? "<kbd>R</kbd>" : "");
+  }
+  if (a.hose < 0) for (let i = 0; i < a.clips.length; i++) {
+    const clip = clips.children[i] as HTMLElement;
+    clip.classList.toggle("active", i === a.clip);
+    const value = `${a.weapon === "bucket" ? "储水桶" : "弹夹 " + (i + 1)} · ${Math.floor(a.clips[i])}`;
+    if (clip.title !== value) clip.title = value;
+    const water = clip.firstElementChild as HTMLElement;
+    const height = pct(a.clips[i], w.capacity) + "%";
+    if (water.style.height !== height) water.style.height = height;
   }
   write(
     "pack",
@@ -878,19 +901,36 @@ function paintHUD() {
   const active = now < noticeUntil;
   get("notice").hidden = !active;
   if (active) write("notice", notice);
+  const resistance = get("tank-resistance");
+  const load = tankLoad(a.resistance, match.time);
+  resistance.hidden = match.training || match.duel || load <= 0;
+  if (!resistance.hidden) {
+    const recovery = match.time - a.resistance.last > 5;
+    write("tank-resistance", `水罐效率 ${tankEfficiency(load) * 100}%${recovery ? " · 恢复中" : ""}`);
+  }
+  get("supply-hud").hidden = !match.supply;
+  if (match.supply) {
+    const value = Math.ceil(match.supply.durability);
+    const boost = match.supply.boost[a.team];
+    write("supply-boost", boost ? `争夺增益 +${Math.round(boost * 100)}%` : "");
+    write("supply-durability", `${value} / ${SUPPLY.durability} · ${Math.max(0, Math.ceil(match.supply.until - match.time))}s`);
+    fillMeter("supply-fill", value / SUPPLY.durability);
+  }
   const scores = get("tab-board");
   scores.hidden = !board;
-  if (board && (mode === "result" || match.time >= boardAt)) {
+  if (board && (match.time >= boardAt || scores.childElementCount === 0)) {
     boardAt = match.time + 0.24;
-    scores.innerHTML = `<h2>双方数据</h2><table><thead><tr><th>队员</th><th>注水</th><th>K</th><th>D</th><th>A</th><th>辅助</th></tr></thead><tbody>${match.actors.map((o) => `<tr style="color:${TEAMS[o.team].css}"><td>${o.name}</td><td>${Math.floor(o.stats.goal)}</td><td>${o.stats.tags}</td><td>${o.stats.deaths}</td><td>${o.stats.assists}</td><td>${o.stats.support}</td></tr>`).join("")}</tbody></table>`;
+    const table = `<h2>双方数据</h2><table><thead><tr><th>队员</th><th>注水</th><th>K</th><th>D</th><th>A</th><th>辅助</th>${match.duel ? "" : "<th>主动 / 被动 / 水具</th>"}</tr></thead><tbody>${match.actors.map((o) => `<tr style="color:${TEAMS[o.team].css}"><td>${o.name}</td><td>${Math.floor(o.stats.goal)}</td><td>${o.stats.tags}</td><td>${o.stats.deaths}</td><td>${o.stats.assists}</td><td>${o.stats.support}</td>${match!.duel ? "" : `<td>${o.crew ? `LV.${skillLevel(o, o.crew, "active")} / LV.${skillLevel(o, o.crew, "passive")}` : "—"} / LV.${weaponLevel(o)}</td>`}</tr>`).join("")}</tbody></table>`;
+    if (table !== boardMarkup) { scores.innerHTML = table; boardMarkup = table; }
   }
   if (match.time >= mapAt) {
     drawMap();
-    mapAt = match.time + 0.1;
+    mapAt = match.time + 0.125;
   }
 }
 let mapAt = 0,
   boardAt = 0;
+let boardMarkup = "";
 let mapBackground: HTMLCanvasElement | undefined;
 const mapScaleX = 105 / R.halfX;
 const mapScaleZ = 66 / R.halfZ;
@@ -905,6 +945,17 @@ function drawMap() {
   context.clearRect(0, 0, 225, 144);
   mapBackground ??= paintMapBackground();
   context.drawImage(mapBackground, 0, 0);
+  if (match.supply) {
+    context.save();
+    context.translate(x(match.supply.x), z(match.supply.z));
+    context.rotate(Math.PI / 4);
+    context.fillStyle = "#ffd64f";
+    context.strokeStyle = "#083f56";
+    context.lineWidth = 1.5;
+    context.fillRect(-4, -4, 8, 8);
+    context.strokeRect(-4, -4, 8, 8);
+    context.restore();
+  }
   for (const a of match.actors) {
     if (a.out || (a.team !== match.player.team && shadowed(a, match.time)))
       continue;
@@ -997,6 +1048,11 @@ const comicEvents: Record<string, [string, string, string?]> = {
   shield: ["⚡", "SHIELD!", "pulse"],
   frozen: ["❄", "FROZEN!", "snowball"],
   "finn-water": ["≋", "DIVE!", "finn"],
+  "tank-resist": ["≈", "RESIST!", "supply"],
+  "tank-heavy": ["≈", "HEAVY RESIST!", "supply"],
+  "tank-ready": ["✓", "TANK READY!", "supply"],
+  "supply-drop": ["◆", "SUPPLY DROP!", "supply"],
+  "supply-secured": ["◆", "SUPPLY SECURED!", "supply"],
   "skill-shadow": ["◇", "VANISH!", "shadow"],
   "time-charged": ["◷", "CHARGED!", "overclock"],
   "time-accelerate": ["ϟ", "OVERCLOCK!", "overclock"],
@@ -1031,7 +1087,7 @@ function comicFeedback(e: Event) {
     return;
   }
   const entry = comicEvents[e.kind];
-  if (!entry || (e.owner !== match?.player.id && e.target !== match?.player.id)) return;
+  if (!entry || (!e.kind.startsWith("supply-") && e.owner !== match?.player.id && e.target !== match?.player.id)) return;
   const panel = get("comic-hit-word");
   const [icon, title, tone] = entry;
   if (now < effectUntil - 330 && (panel.textContent === icon + " " + title ||
@@ -1049,6 +1105,10 @@ function onEvent(e: Event) {
   if (e.kind === "highlight") { comicFeedback(e); return; }
   view?.event(e, match);
   comicFeedback(e);
+  if (e.kind === "supply-secured" && e.team !== undefined) {
+    const message = e.team === match.player.team ? `己方夺得补给 · +${e.owner === match.player.id ? SUPPLY.reward + SUPPLY.lastHit : SUPPLY.reward} 水花币` : "对方夺得补给";
+    announce(message, 2.2);
+  }
   sound.event(
     e,
     match.player,
@@ -1150,6 +1210,7 @@ overlay.addEventListener("click", (e) => {
         write("deck-note", "已购买 · " + name);
         match.shop.cards.forEach((_, i) => paintCard(i, i === slot));
         paintShopClock();
+        paintHUD();
       }
       break;
     }
@@ -1183,13 +1244,28 @@ overlay.addEventListener("click", (e) => {
       endDuel("");
       break;
     case "start":
-      selectMember(false);
+      void loadViewModule().catch(() => {});
+      view?.leaveMatch();
+      match = null;
+      go("difficulty");
+      break;
+    case "difficulty-choice": {
+      const id = b.dataset.id;
+      if (mode !== "difficulty" || !id || !Object.hasOwn(DIFFICULTY, id)) break;
+      difficulty = id as Difficulty;
+      try { localStorage.setItem("soaked-difficulty", difficulty); } catch { /* storage is optional */ }
+      overlay.querySelectorAll<HTMLElement>("[data-action=difficulty-choice]").forEach(card =>
+        card.setAttribute("aria-pressed", String(card === b)));
+      break;
+    }
+    case "difficulty-confirm":
+      if (mode === "difficulty") selectMember(false);
       break;
     case "training":
       selectMember(true);
       break;
     case "crew-back":
-      if (mode === "crew") mainMenu();
+      if (mode === "crew") selectionTraining ? mainMenu() : go("difficulty");
       break;
     case "crew-member":
       if (selected !== b.dataset.id) {
@@ -1323,7 +1399,8 @@ window.addEventListener("keydown", (e) => {
     if (mode === "play") go("pause");
     else if (mode === "pause" || mode === "station") go("play");
     else if (mode === "settings") go(settingsBack);
-    else if (mode === "guide" || mode === "lab" || mode === "duel" || mode === "crew" || mode === "loading")
+    else if (mode === "crew" && !selectionTraining) go("difficulty");
+    else if (mode === "difficulty" || mode === "guide" || mode === "lab" || mode === "duel" || mode === "crew" || mode === "loading")
       mainMenu();
     return;
   }

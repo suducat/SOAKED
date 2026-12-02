@@ -23,11 +23,15 @@ function clear(from: Point, to: Point) {
   const dx = to.x - from.x;
   const dz = to.z - from.z;
   const d2 = dx * dx + dz * dz;
+  const minX = Math.min(from.x, to.x), maxX = Math.max(from.x, to.x);
+  const minZ = Math.min(from.z, to.z), maxZ = Math.max(from.z, to.z);
   for (const obstacle of solids) {
+    const radius = obstacle.r + clearance;
+    if (obstacle.x + radius < minX || obstacle.x - radius > maxX ||
+        obstacle.z + radius < minZ || obstacle.z - radius > maxZ) continue;
     const x = from.x - obstacle.x;
     const z = from.z - obstacle.z;
     const f = d2 ? Math.max(0, Math.min(1, -(x * dx + z * dz) / d2)) : 0;
-    const radius = obstacle.r + clearance;
     if (
       (x + f * dx) ** 2 + (z + f * dz) ** 2 < radius ** 2 &&
       !(f === 0 && Math.hypot(x + dx, z + dz) > radius)
@@ -58,6 +62,11 @@ const corners = [
     Math.abs(p.x) < R.halfX - 1 && Math.abs(p.z) < R.halfZ - 1 && clear(p, p),
 );
 
+// Route queries run synchronously on the simulation thread.
+const costs = new Float64Array(corners.length);
+const first = new Uint16Array(corners.length);
+const goalCost = new Float64Array(corners.length);
+const closed = new Uint8Array(corners.length);
 let links: { i: number; cost: number }[][] | undefined;
 const buildLinks = () =>
   corners.map((p) =>
@@ -70,10 +79,15 @@ export function routeStep(from: Point, goal: Point, failed: readonly Point[] = [
   const avoid = (p: Point) => failed.some((previous) => dist(previous, p) < 0.8);
   if (!avoid(goal) && clear(from, goal)) return goal;
   const graph = (links ??= buildLinks());
-  const costs = corners.map((p) => (!avoid(p) && dist(from, p) > 0.55 && clear(from, p) ? dist(from, p) : Infinity));
-  const first = corners.map((_, i) => i);
-  const goalCost = corners.map((p) => dist(p, goal));
-  const closed = new Uint8Array(corners.length);
+  for (let i = 0; i < corners.length; i++) {
+    const p = corners[i];
+    const fromDistance = dist(from, p);
+    const blocked = avoid(p);
+    costs[i] = !blocked && fromDistance > .55 && clear(from, p) ? fromDistance : Infinity;
+    first[i] = i;
+    goalCost[i] = dist(p, goal);
+    closed[i] = Number(blocked);
+  }
   let fallback: Point | undefined;
   let best = dist(from, goal) - 0.7;
   for (let step = 0; step < corners.length; step++) {

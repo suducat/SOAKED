@@ -833,16 +833,16 @@ test("脉冲枪每次结算随蓄力增长并随距离衰减，超出射程时�
   assert.equal(measure(1.2, 27), 0);
 });
 
-test("卡池开场、购买替换和每轮一次免费全刷都保留武器牌", () => {
+test("卡池开场、购买替换和每轮一次免费全刷都保留水具成长位置", () => {
   const m = new Match(true, () => 0.97, true, "steam");
   m.openShop();
   assert.equal(m.shop.cards.length, 3);
-  const index = m.shop.cards.findIndex((card) => card?.type === "weapon");
+  const index = m.shop.cards.findIndex((card) => card?.type === "weapon" || card?.type === "weapon-upgrade");
   assert.ok(index >= 0);
   assert.ok(m.buyOffer(index));
-  assert.ok(m.shop.cards.some((card) => card?.type === "weapon"));
+  assert.ok(m.shop.cards.some((card) => card?.type === "weapon" || card?.type === "weapon-upgrade"));
   assert.ok(m.shop.refresh(m.player));
-  assert.ok(m.shop.cards.some((card) => card?.type === "weapon"));
+  assert.ok(m.shop.cards.some((card) => card?.type === "weapon" || card?.type === "weapon-upgrade"));
   assert.equal(m.shop.refresh(m.player), false);
   m.shop.ready();
   m.shop.advance(R.shopReady);

@@ -127,3 +127,18 @@
 @media (prefers-reduced-motion: reduce) {
   #hud .vitals-meter i { transition: none; animation: none; }
 }
+
+.season-meter {
+  background: #092d42ed;
+  color: #fff6c1;
+  padding: 4px 7px;
+  font-size: .72rem;
+  border: 1px solid #50c9e8aa;
+  border-radius: 5px;
+  margin-bottom: 3px;
+}
+.supply-meter { border-color: #ffd54b; }
+#hud .supply-meter .vitals-meter { margin: 3px 0; height: 5px; }
+#hud .supply-meter .vitals-meter i { background: #ffd54b; }
+#supply-boost { margin-inline-start: 5px; color: #91f5ff; }
+.comic-hit-word[data-tone="supply"] { color: #ffe168; }

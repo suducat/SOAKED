@@ -11,17 +11,17 @@ export const HIGHLIGHT_RULES = {
   comebackTime: 15, cooldown: 25,
 } as const;
 export const HIGHLIGHTS = {
-  double: { title: "DOUBLE SPLASH", coins: 5, priority: 70 },
-  triple: { title: "TRIPLE SPLASH", coins: 10, priority: 90 },
-  quad: { title: "QUAD SPLASH", coins: 15, priority: 130 },
-  unstoppable: { title: "UNSTOPPABLE", coins: 8, priority: 120 },
+  double: { title: "DOUBLE SPLASH", coins: 7, priority: 70 },
+  triple: { title: "TRIPLE SPLASH", coins: 12, priority: 90 },
+  quad: { title: "QUAD SPLASH", coins: 18, priority: 130 },
+  unstoppable: { title: "UNSTOPPABLE", coins: 10, priority: 120 },
   instant: { title: "INSTANT SOAK", coins: 5, priority: 80 },
   lastDrop: { title: "LAST DROP", coins: 5, priority: 65 },
-  speed: { title: "SPEED SPLASH", coins: 4, priority: 50 },
+  speed: { title: "SPEED SPLASH", coins: 5, priority: 50 },
   guardian: { title: "TANK GUARDIAN", coins: 5, priority: 85 },
   tidal: { title: "TIDAL RUSH", coins: 5, priority: 60 },
   master: { title: "TANK MASTER", coins: 8, priority: 105 },
-  survivor: { title: "SURVIVOR", coins: 3, priority: 40 },
+  survivor: { title: "SURVIVOR", coins: 5, priority: 40 },
   team: { title: "TEAM PLAYER", coins: 5, priority: 66 },
   comeback: { title: "COMEBACK", coins: 5, priority: 140 },
 } as const;

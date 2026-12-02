@@ -255,7 +255,7 @@ test("正式比赛七名成员均以泡沫手炮出场；AI 使用技能并正�
   for (const id of CREW_IDS) {
     const m = new Match(false, () => 0.53, true, id, "bucket");
     assert.equal(m.player.crew, id);
-    assert.ok(m.actors.every(a => a.weapon === "manual" && a.coins === 15));
+    assert.ok(m.actors.every(a => a.weapon === "manual" && a.coins === 25));
     m.selectCrew("finn");
     assert.equal(m.player.crew, id);
   }

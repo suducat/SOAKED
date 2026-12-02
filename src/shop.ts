@@ -1,14 +1,16 @@
-import { GADGETS, GEAR, GEAR_IDS, gearBenefit, RULES as R, WEAPONS } from "./config.ts";
+import { CREW, GADGETS, GEAR, GEAR_IDS, gearBenefit, RULES as R, WEAPONS } from "./config.ts";
 import type { Gear, Gadget, Weapon } from "./config.ts";
+import { SKILL_PRICES, WEAPON_PRICES, skillBenefit, skillLevel, weaponBenefit, weaponLevel, type GrowthLevel, type SkillTrack } from "./growth.ts";
 import type { Actor } from "./game.ts";
 
 export type Offer = {
   id: string;
-  type: "weapon" | "gear" | "gadget";
+  type: "weapon" | "gear" | "gadget" | "skill" | "weapon-upgrade";
   name: string;
   cost: number;
   description: string;
   level?: number;
+  from?: string;
 };
 
 export function gearLevel(a: Actor, id: Gear) {
@@ -18,7 +20,25 @@ export function gearLevel(a: Actor, id: Gear) {
 export function purchaseOffer(a: Actor, type: Offer["type"], id: string): Offer | undefined {
   if (type === "weapon" && Object.hasOwn(WEAPONS, id)) {
     const weapon = WEAPONS[id as Weapon];
-    if (!a.ownedWeapons.has(id as Weapon)) return { id, type, name: weapon.name, cost: weapon.cost, description: weapon.role };
+    if (!a.ownedWeapons.has(id as Weapon)) return { id, type, level: 1, name: weapon.name, cost: weapon.cost, description: weapon.role };
+  }
+  if (type === "skill" && a.crew && (id === "active" || id === "passive")) {
+    const track: SkillTrack = id;
+    const current = skillLevel(a, a.crew, track);
+    if (current < 3) {
+      const level = (current + 1) as GrowthLevel;
+      return { id, type, level, name: CREW[a.crew][track], cost: SKILL_PRICES[current - 1],
+        from: skillBenefit(a.crew, track, current), description: skillBenefit(a.crew, track, level) };
+    }
+  }
+  if (type === "weapon-upgrade" && Object.hasOwn(WEAPONS, id) && a.ownedWeapons.has(id as Weapon)) {
+    const weapon = id as Weapon;
+    const current = weaponLevel(a, weapon);
+    if (current < 3) {
+      const level = (current + 1) as GrowthLevel;
+      return { id, type, level, name: WEAPONS[weapon].name, cost: WEAPON_PRICES[current - 1],
+        from: weaponBenefit(weapon, current), description: weaponBenefit(weapon, level) };
+    }
   }
   if (type === "gear" && Object.hasOwn(GEAR, id)) {
     const gear = id as Gear;
@@ -33,6 +53,8 @@ export function purchaseOffer(a: Actor, type: Offer["type"], id: string): Offer 
 export function availableOffers(a: Actor) {
   return [
     ...Object.keys(WEAPONS).map(id => purchaseOffer(a, "weapon", id)),
+    ...Array.from(a.ownedWeapons, id => purchaseOffer(a, "weapon-upgrade", id)),
+    purchaseOffer(a, "skill", "active"), purchaseOffer(a, "skill", "passive"),
     ...GEAR_IDS.map(id => purchaseOffer(a, "gear", id)),
     ...Object.keys(GADGETS).map(id => purchaseOffer(a, "gadget", id)),
   ].filter((offer): offer is Offer => offer !== undefined);
@@ -75,16 +97,16 @@ export class Shop {
   replace(index: number, a: Actor, excluded: (Offer | undefined)[] = []) {
     const others = this.cards.filter((card, slot) => card && slot !== index);
     const pool = availableOffers(a).filter(offer => !others.some(card => card?.id === offer.id));
-    const weapons = pool.filter(o => o.type === "weapon" && o.cost <= a.coins);
-    const reserveWeapon = weapons.length > 0 && !others.some(o => o?.type === "weapon" && o.cost <= a.coins);
-    const otherItems = pool.filter(o => o.type !== "weapon");
-    const candidates = reserveWeapon ? weapons : otherItems.some(o => o.cost <= a.coins) ? otherItems : pool;
-    const affordable = candidates.filter(o => o.cost <= a.coins);
-    const choices = affordable.length ? affordable : candidates;
+    const category = pool.filter(o => index === 0 ? o.type === "skill" :
+      index === 1 ? o.type === "weapon" || o.type === "weapon-upgrade" : true);
+    const choices = category.length ? category : pool;
     const previous = [this.cards[index], ...excluded];
     const fresh = choices.filter(o => !previous.some(p => p?.id === o.id && p.level === o.level));
     const eligible = fresh.length ? fresh : choices;
-    this.cards[index] = eligible[Math.floor(this.random() * eligible.length)];
+    const weight = (o: Offer) => (o.cost <= a.coins ? 3 : 1) *
+      (o.type === "weapon-upgrade" && o.id === a.weapon ? 2 : 1);
+    let roll = this.random() * eligible.reduce((sum, o) => sum + weight(o), 0);
+    this.cards[index] = eligible.find(o => (roll -= weight(o)) < 0) ?? eligible.at(-1);
   }
   ready() {
     if (this.phase !== "buy") return;

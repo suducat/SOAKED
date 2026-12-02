@@ -1,3 +1,5 @@
+import { skillBenefit, type GrowthLevel } from "./growth.ts";
+import { DIFFICULTY, type Difficulty } from "./season.ts";
 import { CREW, CREW_IDS, WEAPONS, type CrewId, type Weapon } from "./config.ts";
 import { equipmentImage } from "./equipment-image.ts";
 import { newLobbyArt, rosterArt, sceneArt } from "./scene-art.ts";
@@ -42,15 +44,37 @@ export function lobbyScene(online = true) {
   </section>`;
 }
 
+export function difficultyScene(current: Difficulty) {
+  return `<section class="front-screen front-difficulty" aria-labelledby="difficulty-title">
+    <div class="front-artwork lobby-artwork" aria-hidden="true">${artwork("lobby")}</div>
+    <header class="front-header">${logo}<h1 id="difficulty-title">选择 AI 难度</h1>
+      <button type="button" class="front-link" data-action="menu">← 返回</button>
+    </header>
+    <div class="difficulty-deck" role="group" aria-label="难度">
+      ${(Object.entries(DIFFICULTY) as [Difficulty, typeof DIFFICULTY[Difficulty]][]).map(([id, d], i) =>
+        `<button type="button" class="difficulty-card" data-action="difficulty-choice" data-id="${id}" aria-pressed="${id === current}">
+          <span class="difficulty-splash" aria-hidden="true">${["≈", "ϟ", "✷"][i]}</span>
+          <strong>${d.name}</strong><b>${d.code}</b><span>${d.note}</span>
+        </button>`).join("")}
+    </div>
+    <footer class="difficulty-footer">
+      <button type="button" class="front-confirm" data-action="difficulty-confirm">继续选角 <i aria-hidden="true">↗</i></button>
+    </footer>
+  </section>`;
+}
+
 function skillDetails(id: CrewId) {
   const member = CREW[id];
+  const growth = (track: "active" | "passive") => `<details class="skill-growth"><summary>等级数值</summary>
+    ${([1, 2, 3] as GrowthLevel[]).map(l => `<span data-level="${l}"><b>LV.${l}</b> ${skillBenefit(id, track, l)}</span>`).join("")}</details>`;
+
   return `<div class="front-details-copy">
     <p class="front-callsign">${member.code}</p>
     <h2>${member.name}</h2>
     <p class="front-role">${member.role}</p>
     <dl class="front-skills">
-      <div><dt><i aria-hidden="true">${member.icon}</i> ${member.active} <small>主动 · 右键</small></dt><dd>${member.detail}</dd></div>
-      <div><dt><i aria-hidden="true">◇</i> ${member.passive} <small>被动</small></dt><dd>${member.trait}</dd></div>
+      <div><dt><i aria-hidden="true">${member.icon}</i> ${member.active} <small>主动 · 右键</small></dt><dd>${member.detail}${growth("active")}</dd></div>
+      <div><dt><i aria-hidden="true">◇</i> ${member.passive} <small>被动</small></dt><dd>${member.trait}${growth("passive")}</dd></div>
     </dl>
   </div>`;
 }

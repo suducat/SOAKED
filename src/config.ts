@@ -110,7 +110,7 @@ export function gearBenefit(id: Gear, level: number) {
   }
 }
 export const ECONOMY = {
-  startCoins: 15, knockout: 15, tankPerCoin: 4, transferRate: .04, transferCap: 4,
+  startCoins: 25, knockout: 20, tankPerCoin: 3, transferRate: .04, transferCap: 4,
   weaponCooldown: 30, stationRange: 2.15,
 } as const;
 export const RULES = {
@@ -200,15 +200,9 @@ export const RULES = {
   waterSourceRange: 2.2,
   shopDuration: 10,
   shopReady: 3,
-  botGoalRange: 11.5,
-  botThinkDelay: 0.74,
-  botAccuracy: 0.175,
-  botReact: 0.28,
   movingSpread: 0.118,
   standingSpread: 0.026,
   botWetRetreatAt: 74,
-  botEngageRange: 12.6,
-  botCoverRange: 4.5,
 } as const;
 export type Point = { x: number; z: number };
 export const DRY_ZONES: Point[] = [-1, 1].flatMap((x) =>
@@ -357,7 +351,7 @@ export const CREW = {
     active: "巨浪甩尾",
     passive: "水域疾游",
     detail:
-      "在水中朝瞄准方向扫出扇形巨浪，击退范围内对手。越近湿透增量越高，最高 80 点。释放后为当前弹夹补充 30% 容量的水量，至少够喷射一次。",
+      "在水中朝瞄准方向扫出扇形巨浪，击退范围内对手。越近湿透增量越高，最高 80 点。释放后为当前弹夹补充 30% 容量的水量。",
     trait: "被动就绪时入水，移速提升 35%、免受水域环境湿透并进入黑暗鲨形态。离水立即结束，5 秒冷却独立计算。",
     cooldown: 13.5,
     radius: 10.5,

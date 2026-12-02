@@ -1,3 +1,4 @@
+import { crewStats } from "./growth.ts";
 import { avatar, poseAvatar, type Avatar } from "./character.ts";
 import { prepareComic, setComicMultisampling, upgradeComic } from "./comic-actor.ts";
 import { prepareArenaTextures } from "./arena-textures.ts";
@@ -124,6 +125,7 @@ export class View {
   private trailAt: number[] = [];
   zoneMeshes: T.Group[] = [];
   private timeMarkers: T.Group[] = [];
+  private supplyCrate?: T.Group;
   balloons: T.Mesh[] = [];
   focus = new T.Vector3();
   point = new T.Vector3();
@@ -467,6 +469,7 @@ export class View {
     active: () => boolean,
   ) {
     const crews = [...new Set(match.actors.map(actor => actor.crew ?? "rush"))];
+    const startingWeapons = [...new Set(match.actors.map(actor => actor.weapon))];
     const crewCount = crews.length;
     const uploadCount = crewCount + 1;
     let next = 0;
@@ -505,7 +508,7 @@ export class View {
         return textures;
       };
       const [gear, effects] = await Promise.all([
-        ready("equipment", Promise.all((["manual", "electric", "charge", "bucket", "goggles", "coat"] as const).map(prepareEquipment))),
+        ready("equipment", Promise.all(startingWeapons.map(prepareEquipment))),
         ready("effects", prepareArenaTextures()),
       ]);
       if (!active()) return;
@@ -578,6 +581,14 @@ export class View {
     this.artController = new AbortController();
     this.fullArtQueue = [...new Set(match.actors.map(actor => actor.crew ?? "rush"))];
     void this.upgradeMatchArt();
+    if (!match.duel) {
+      const signal = this.artController.signal;
+      window.setTimeout(() => {
+        if (signal.aborted) return;
+        for (const id of ["manual", "bucket", "electric", "charge", "coat", "goggles"] as const)
+          void prepareEquipment(id).catch(() => {});
+      }, 200);
+    }
   }
   replacePlayer(match: Match) {
     const id = match.player.id;
@@ -599,6 +610,13 @@ export class View {
     this.avatars = [];
     this.markers.replaceChildren();
     this.actionBar.dataset.state = "";
+    if (this.supplyCrate) this.supplyCrate.visible = false;
+    this.feedback.clear();
+    this.comicFx.clear();
+    this.nozzles.length = 0;
+    for (const outlet of this.shotOutlets.values()) this.outletPool.push(outlet);
+    this.shotOutlets.clear();
+    this.muzzleCache.clear();
   }
 
   prepareCamera(dt: number, match: Match, blend = 1) {
@@ -769,6 +787,10 @@ export class View {
     if (e.kind === "momentum" && e.owner === match.player.id)
       this.shake = Math.max(this.shake, 0.82);
     switch (e.kind) {
+      case "supply-drop":
+      case "supply-secured":
+        this.splash(e.x, e.z, .6, 20, e.kind === "supply-drop" ? 0x83f2ff : 0xffda57, 4.8);
+        break;
       case "beam":
         this.splash(e.x, e.z, 1.06, 9, 0xa6dad7, 4);
 
@@ -1270,6 +1292,7 @@ export class View {
     }
     this.comicFx.render(paused ? 0 : dt, this.camera, this.effects);
     this.drawZones(match);
+    this.drawSupply(match);
     if (!paused) this.integrate(dt);
     for (const node of this.markers.children as HTMLCollectionOf<HTMLElement>) {
       this.point
@@ -1280,6 +1303,32 @@ export class View {
     }
     this.renderer.render(this.scene, this.camera);
   }
+  private drawSupply(match: Match) {
+    const boxState = match.supply;
+    if (!boxState) {
+      if (this.supplyCrate) this.supplyCrate.visible = false;
+      return;
+    }
+    if (!this.supplyCrate) {
+      const crate = this.supplyCrate = new T.Group();
+      box(crate, 0x083957, 0, .78, 0, 2.75, 1.52, 2.38);
+      box(crate, 0x09b9dc, 0, .83, 0, 2.65, 1.38, 2.29);
+      box(crate, 0x71eff3, 0, 1.55, 0, 2.83, .29, 2.45);
+      for (const x of [-.98, .98])
+        box(crate, 0xffd043, x, 1.56, 0, .25, .31, 2.52);
+      for (const side of [-1, 1]) {
+        const token = box(crate, 0xffda52, 0, .91, side * 1.18, .59, .59, .12);
+        token.rotation.z = Math.PI / 4;
+        const center = box(crate, 0xfffbac, 0, .91, side * 1.25, .25, .25, .07);
+        center.rotation.z = Math.PI / 4;
+      }
+      ring(crate, 0x76ecfa, 0, .225, 0, 1.86);
+      this.scene.add(crate);
+    }
+    this.supplyCrate.visible = true;
+    this.supplyCrate.position.set(boxState.x, 0, boxState.z);
+  }
+
   private drawZones(match: Match | null) {
     const zones = match?.zones ?? [];
     let clockMarkers = 0, zoneIndex = 0;
@@ -1297,7 +1346,7 @@ export class View {
       this.zoneBounds.center.set(z.x, 1, z.z);
       marker.visible = this.viewFrustum.intersectsSphere(this.zoneBounds);
       marker.position.set(z.x, 0, z.z);
-      marker.rotation.y = -((z.until - (match?.time ?? 0)) / CREW.overclock.duration) * Math.PI * 2;
+      marker.rotation.y = -((z.until - (match?.time ?? 0)) / (match ? crewStats(match.actors[z.owner], "overclock").duration : CREW.overclock.duration)) * Math.PI * 2;
     }
     for (let i = clockMarkers; i < this.timeMarkers.length; i++) this.timeMarkers[i].visible = false;
     stormClock.value = this.clock;

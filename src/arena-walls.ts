@@ -15,8 +15,8 @@ export function wallContact(
   const dz = z - from.z;
   const hw = wall.w / 2 + padding;
   const hd = wall.d / 2 + padding;
-  if (!dx && Math.abs(from.x - wall.x) > hw) return Infinity;
-  if (!dz && Math.abs(from.z - wall.z) > hd) return Infinity;
+  if (Math.min(from.x, x) > wall.x + hw || Math.max(from.x, x) < wall.x - hw ||
+      Math.min(from.z, z) > wall.z + hd || Math.max(from.z, z) < wall.z - hd) return Infinity;
   if (dx) {
     const a = (wall.x - hw - from.x) / dx;
     const b = (wall.x + hw - from.x) / dx;

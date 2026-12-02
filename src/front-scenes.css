@@ -1,3 +1,4 @@
+body[data-mode="difficulty"] #overlay:not([hidden]):has(.front-difficulty),
 body[data-mode="crew"] #overlay:not([hidden]):has(.front-loadout),
 body[data-mode="menu"] #overlay:not([hidden]):has(.front-lobby) {
   display: block;
@@ -570,3 +571,55 @@ body[data-mode="shop"] .deck {
   .front-lobby :is(.front-link, .front-launch) { min-height: 24px; padding-block: .25em; }
 }
 @media (prefers-reduced-motion: reduce) { .front-lobby .front-art { animation: none; } }
+
+.front-difficulty {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  align-items: center;
+  padding: var(--edge);
+  gap: clamp(16px, 4vh, 44px);
+  overflow: auto;
+}
+.front-difficulty::before { background: linear-gradient(150deg, #08283aee, #136b8bb3 65%, #092a36ed); }
+.front-difficulty .front-header { position: relative; inset: auto; }
+.difficulty-deck {
+  position: relative;
+  justify-self: center;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: min(100%, 960px);
+  gap: clamp(10px, 2.6vw, 26px);
+  padding: 6px;
+}
+.difficulty-card {
+  --splash: #42dcfc;
+  --paper: #e8f9ff;
+  display: grid;
+  justify-items: start;
+  align-content: center;
+  gap: 4px;
+  min-height: clamp(150px, 38vh, 380px);
+  padding: clamp(11px, 2.3vw, 30px);
+  color: #0d2a3b;
+  background: radial-gradient(#173b512c 1px, transparent 1.5px) 0 0 / 7px 7px, linear-gradient(147deg, var(--paper) 52%, var(--splash));
+  border: 3px solid #13354b;
+  box-shadow: 6px 7px #071c2a;
+  border-radius: 10px 18px 9px 18px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 150ms, box-shadow 150ms;
+}
+.difficulty-card[data-id="competitive"] { --splash: #ffd84e; --paper: #fff6cf; }
+.difficulty-card[data-id="extreme"] { --splash: #ff7956; --paper: #ffead6; }
+.difficulty-card[aria-pressed="true"] { outline: 3px solid var(--splash); outline-offset: 3px; transform: translateY(-5px); }
+.difficulty-card:focus-visible { outline: 3px solid white; outline-offset: 4px; }
+.difficulty-card strong { font-size: clamp(1.22rem, 3.6vw, 3.1rem); line-height: 1; }
+.difficulty-card b { font-size: clamp(.66rem, 1.5vw, 1.18rem); letter-spacing: .03em; }
+.difficulty-card span:last-child { font-size: clamp(.69rem, 1.4vw, 1rem); font-weight: 650; }
+.difficulty-splash { font-size: clamp(1.5rem, 6vw, 5rem); line-height: 1; text-shadow: 2px 2px var(--splash); }
+.difficulty-footer { position: relative; justify-self: center; }
+.skill-growth { margin-top: .2em; }
+.skill-growth summary { cursor: pointer; }
+.skill-growth span { display: block; font-size: .9em; }
+.skill-growth b { color: var(--quality, currentColor); }

@@ -15,9 +15,6 @@ export function insidePool(point: Position, pool: Pool) {
   const radius = poolRadii(pool)[z < 0 ? (x < 0 ? 0 : 1) : x < 0 ? 3 : 2];
   const dx = Math.abs(x) - pool.w / 2 + radius;
   const dz = Math.abs(z) - pool.d / 2 + radius;
-  return (
-    Math.hypot(Math.max(dx, 0), Math.max(dz, 0)) +
-      Math.min(Math.max(dx, dz), 0) <
-    radius
-  );
+  if (dx >= radius || dz >= radius) return false;
+  return dx <= 0 || dz <= 0 || dx * dx + dz * dz < radius * radius;
 }

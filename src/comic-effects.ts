@@ -169,7 +169,7 @@ export class ComicEffects {
         );
         this.water.add("ripples", x, 0.21, z, 6, 0.54, 0, 1, true);
       } else if (a.crew === "pulse") {
-        const { reach, arc } = CREW.pulse;
+        const { arc } = CREW.pulse, reach = e.value ?? CREW.pulse.reach;
         const dx = Math.cos(direction);
         const dz = Math.sin(direction);
         const facing = dx < 0 ? -1 : 1;
@@ -201,7 +201,7 @@ export class ComicEffects {
         this.emit("shadow-wake", x, z, 1.26, 3.2, 0.58, 0, 1.15);
         this.water.add("ripples", x, 0.224, z, 2.65, 0.52, 0, 1, true);
       } else {
-        const { radius: reach, arc } = CREW.finn;
+        const { arc } = CREW.finn, reach = e.value ?? CREW.finn.radius;
         for (const offset of [-0.62, 0, 0.62]) {
           const heading = direction + offset * arc;
           const scale = offset ? 3.75 : 5.5;

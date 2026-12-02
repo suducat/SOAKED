@@ -29,12 +29,16 @@ export function validInput(value: unknown): value is Input {
 }
 
 export type RoomSeat = { ready: boolean; loadout: Loadout };
+type DuelActor = Omit<Actor, "gear" | "contributions" | "ownedWeapons" | "storedWater" | "skillLevels" |
+  "weaponLevels" | "resistance" | "aiAt" | "aiTarget" | "navAt" | "navGoal" | "navPoint" |
+  "seenTarget" | "seenAt" | "aimAt" | "aimAngle" | "name" | "crew" | "team" | "weapon">;
+
 export type DuelSnapshot = {
   time: number;
   remaining: number;
   scores: [number, number];
   winner: Team | "draw" | null;
-  actors: Omit<Actor, "gear" | "contributions" | "ownedWeapons" | "storedWater">[];
+  actors: DuelActor[];
   shots: Shot[];
   beams: Beam[];
   zones: Zone[];

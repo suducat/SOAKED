@@ -264,6 +264,14 @@ function stamp(
   );
   return sign;
 }
+const plankInk = new T.MeshToonMaterial();
+function arenaTint(c: T.Color) {
+  const mid = .213 * c.r + .715 * c.g + .072 * c.b;
+  c.r += (mid - c.r) * .13;
+  c.g += (mid - c.g) * .13;
+  c.b += (mid - c.b) * .13;
+  return c;
+}
 function planks(
   g: T.Object3D,
   x: number,
@@ -280,23 +288,34 @@ function planks(
   box(deck, 0x865f47, 0, 0.012, 0, w, 0.035, d, false);
   const rows = Math.ceil(d / 0.39),
     h = d / rows;
+  const sectors = new Map<number, { x: number; z: number; width: number; color: number }[]>();
   for (let i = 0; i < rows; i++) {
     for (let start = -w / 2 - (i % 3) * 1.87; start < w / 2; start += 5.61) {
-      const left = Math.max(-w / 2, start),
-        right = Math.min(w / 2, start + 5.61);
-      if (right - left < 0.05) continue;
-      box(
-        deck,
-        colors[(i + Math.round(start + 50)) % 4],
-        (left + right) / 2,
-        0.04,
-        -d / 2 + h * (i + 0.5),
-        right - left - 0.02,
-        0.04,
-        h - 0.021,
-        false,
-      );
+      const left = Math.max(-w / 2, start), right = Math.min(w / 2, start + 5.61);
+      if (right - left < .05) continue;
+      const x = (left + right) / 2, sector = Math.floor(x / 18);
+      if (!sectors.has(sector)) sectors.set(sector, []);
+      sectors.get(sector)!.push({
+        x, z: -d / 2 + h * (i + .5), width: right - left - .02,
+        color: colors[(i + Math.round(start + 50)) % colors.length],
+      });
     }
+  }
+  plankInk.gradientMap = inkRamp;
+  const plank = new T.Object3D(), color = new T.Color();
+  for (const entries of sectors.values()) {
+    const strip = new T.InstancedMesh(boxGeo, plankInk, entries.length);
+    strip.receiveShadow = true;
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      plank.position.set(entry.x, .04, entry.z);
+      plank.scale.set(entry.width, .04, h - .021);
+      plank.updateMatrix();
+      strip.setMatrixAt(i, plank.matrix);
+      strip.setColorAt(i, arenaTint(color.setHex(entry.color)));
+    }
+    strip.computeBoundingSphere();
+    deck.add(strip);
   }
 }
 function garden(
@@ -1343,16 +1362,16 @@ function batchPark(park: T.Group) {
   });
   for (const { parts, tint, material, cast } of groups.values()) {
     const geometries = parts.map((part) => {
-      const geo = part.geometry.index
-        ? part.geometry.toNonIndexed()
-        : part.geometry.clone();
+      const geo = part.geometry.clone();
+      if (!geo.index) {
+        const count = geo.getAttribute("position").count;
+        const indices = count > 65535 ? new Uint32Array(count) : new Uint16Array(count);
+        for (let i = 0; i < count; i++) indices[i] = i;
+        geo.setIndex(new T.BufferAttribute(indices, 1));
+      }
       geo.applyMatrix4(part.matrixWorld);
       if (tint) {
-        const c = (part.material as T.MeshStandardMaterial).color.clone();
-        const mid = 0.213 * c.r + 0.715 * c.g + 0.072 * c.b;
-        c.r += (mid - c.r) * 0.13;
-        c.g += (mid - c.g) * 0.13;
-        c.b += (mid - c.b) * 0.13;
+        const c = arenaTint((part.material as T.MeshStandardMaterial).color.clone());
         const count = geo.getAttribute("position").count,
           colors = new Float32Array(count * 3);
         for (let i = 0; i < colors.length; i += 3) {

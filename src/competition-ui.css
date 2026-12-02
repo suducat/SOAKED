@@ -335,3 +335,5 @@ body[data-mode="result"] #overlay:not([hidden]):has(.duel-result) {
   place-items: center;
   padding: 1rem;
 }
+
+.deck-card .card-before { display: block; margin-bottom: .25em; color: #36566c; background: transparent; padding: 0; }

@@ -145,7 +145,11 @@ export class DuelSync {
       remaining: match.remaining,
       scores: match.scores,
       winner: match.winner,
-      actors: match.actors.map(({ gear, contributions, ownedWeapons, storedWater, ...actor }) => actor),
+      actors: match.actors.map(({
+        gear, contributions, ownedWeapons, storedWater, skillLevels, weaponLevels, resistance,
+        aiAt, aiTarget, navAt, navGoal, navPoint, seenTarget, seenAt, aimAt, aimAngle,
+        name, crew, team, weapon, ...actor
+      }) => actor),
       shots: match.shots,
       beams: match.beams,
       zones: match.zones,

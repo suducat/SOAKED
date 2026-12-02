@@ -1,3 +1,4 @@
+import { WEAPON_PRICES, skillLevel, weaponBenefit, weaponLevel, type GrowthLevel } from "./growth.ts";
 import { CREW, CREW_IDS, ECONOMY, GADGETS, GEAR, GEAR_IDS, RULES as R, TEAMS, WEAPONS, gearBenefit, type Gadget, type Gear, type Weapon } from "./config.ts";
 import { cardArt } from "./card-art.ts";
 import { equipmentImage } from "./equipment-image.ts";
@@ -51,7 +52,8 @@ export function labScene(category: Category, selection: string) {
       <div><dt>基础注水</dt><dd>${weapon.score} / 次</dd></div>
       <div><dt>喷射特性</dt><dd>间隔 ${weapon.interval}s · 基础射程 ${weapon.reach}</dd></div>
       <div><dt>补给</dt><dd>水源主动补水 · ${weapon.fill} 水量/秒</dd></div>
-    </dl><p>${weaponNotes[id as Weapon]}</p>`;
+    </dl><p>${weaponNotes[id as Weapon]}</p><ol class="lab-levels">${([1, 2, 3] as GrowthLevel[]).map(level =>
+      `<li data-level="${level}"><b>LV. ${level}</b><span>${weaponBenefit(id as Weapon, level)}</span><strong>${level === 1 ? "初始" : coin(WEAPON_PRICES[level - 2])}</strong></li>`).join("")}</ol>`;
   } else if (category === "gear") {
     const gear = id as Gear;
     details = `<p>${GEAR[gear].description}。表中为当前等级的总收益。</p><ol class="lab-levels">${GEAR[gear].prices.map((price, i) =>
@@ -73,7 +75,7 @@ export function labScene(category: Category, selection: string) {
 }
 
 const guideChapters = [
-  { title: "基础目标", icon: "⊕", tip: "和队友配合。有人守住己方水箱，其他人就能放心推进。" },
+  { title: "基础目标", icon: "⊕", tip: "和队友配合。每轮第 25 秒出现中央补给箱，最后打破的一队每人得 8 币，最后命中额外得 6 币。" },
   { title: "基础操作", icon: "✥", tip: "滑铲适合快速换位。空弹夹时，先找个安全位置补水。" },
   { title: "湿透与爆发", icon: "◒", tip: "湿透值较高时先拉开距离，找机会烘干或恢复。" },
   { title: "角色与技能", icon: "✧", tip: "在训练场可以自由换角色，试出适合自己的技能组合。" },
@@ -89,7 +91,7 @@ export function guideScene(chapter: number) {
   const current = guideChapters[chapter];
   const body = [
     () => `<section class="guide-objective">
-      <div><h3>⚑ 游戏目标</h3><p>把水射进对方水箱，为全队累积注水分。三轮累计分高的一方获胜，同分为平局。</p>
+      <div><h3>⚑ 游戏目标</h3><p>把水射进对方水箱，为全队累积注水分。三轮累计分高的一方获胜，同分为平局。个人连续注水累计达到 60 / 120 后，效率降至 40% / 15%。停注 5 秒后开始恢复。</p>
       <ol class="guide-rounds">${Array.from({ length: R.rounds }, (_, round) => `<li>第 ${round + 1} 轮 <b>${R.roundTime} 秒</b></li>`).join("")}</ol></div>
       <img src="${tanksArt}" alt="碧浪队和珊瑚队的水箱"></section>
       <h3 class="guide-section-title">核心机制</h3>
@@ -162,7 +164,7 @@ export function weaponStationScene(match: Match) {
       const owned = match.weaponUnlocked(a, id);
       const current = id === a.weapon;
       return `<button type="button" data-action="weapon-switch" data-id="${id}" ${cooldown || !owned || current ? "disabled" : ""}>
-        <img src="${equipmentImage(id)}" alt=""><strong>${WEAPONS[id].name}</strong><small>${current ? "使用中" : owned ? "已解锁" : "未解锁"}</small></button>`;
+        <img src="${equipmentImage(id)}" alt=""><strong>${WEAPONS[id].name}</strong><small>${current ? "使用中" : owned ? "已解锁" : "未解锁"}${owned ? ` · LV.${weaponLevel(a, id)}` : ""}</small></button>`;
     }).join("")}</div>
   </section>`;
 }
@@ -202,7 +204,10 @@ export function resultScene(match: Match) {
         <div><dt>最高连续出局</dt><dd>${stats.bestStreak}</dd></div>
         <div><dt>获得 / 消耗水花币</dt><dd>${stats.earned} / ${stats.spent}</dd></div>
       </dl>
-      <p class="result-loadout"><strong>${WEAPONS[a.weapon].name}</strong> ${GEAR_IDS.filter(id => gearLevel(a, id)).map(id => `<span class="result-gear" data-level="${gearLevel(a, id)}">${GEAR[id].name} LV.${gearLevel(a, id)}</span>`).join(" ")}</p>
+      <p class="result-loadout">${weapons.filter(id => a.ownedWeapons.has(id)).map(id =>
+        `<strong data-level="${weaponLevel(a, id)}">${WEAPONS[id].name} LV.${weaponLevel(a, id)}</strong>`).join(" ")}
+        ${a.crew ? `<span class="result-gear" data-level="${skillLevel(a, a.crew, "active")}">主动 LV.${skillLevel(a, a.crew, "active")}</span>
+          <span class="result-gear" data-level="${skillLevel(a, a.crew, "passive")}">被动 LV.${skillLevel(a, a.crew, "passive")}</span>` : ""} ${GEAR_IDS.filter(id => gearLevel(a, id)).map(id => `<span class="result-gear" data-level="${gearLevel(a, id)}">${GEAR[id].name} LV.${gearLevel(a, id)}</span>`).join(" ")}</p>
       <footer>${button("团队数据", "team-board")}${button("再来一局", "start")}${button("返回主页", "menu")}</footer>
     </div>
   </section>`;
