@@ -25,7 +25,7 @@ export const WEAPONS = {
   electric: {
     name: "连浪",
     role: "电动水枪 · 按住连发",
-    cost: 85,
+    cost: 45,
     capacity: 74,
     clips: 1,
     costWater: 2,
@@ -41,7 +41,7 @@ export const WEAPONS = {
   charge: {
     name: "深水脉冲",
     role: "蓄力水枪 · 按住后松开",
-    cost: 95,
+    cost: 55,
     capacity: 35,
     clips: 2,
     costWater: 8,
@@ -57,7 +57,7 @@ export const WEAPONS = {
   bucket: {
     name: "巨浪桶",
     role: "水桶 · 近距离泼洒",
-    cost: 70,
+    cost: 40,
     capacity: 36,
     clips: 1,
     costWater: 12,
@@ -92,12 +92,27 @@ export const GADGETS = {
   },
 } as const satisfies Record<Gadget, object>;
 export const GEAR = {
-  goggles: { name: "泳镜", description: "减少屏幕上的水滴干扰", cost: 45 },
-  coat: { name: "防水雨衣", description: "降低湿透值积累", cost: 75 },
-  shoes: { name: "防滑鞋", description: "在浅水中保持正常步速", cost: 50 },
-  pack: { name: "水箱背包", description: "额外储水，随水量增加负重", cost: 65 },
+  goggles: { name: "泳镜", description: "减缓水域环境湿透", prices: [20, 30, 45], wetRate: [.20, .35, .50] },
+  coat: { name: "防水雨衣", description: "减免对手造成的湿透", prices: [30, 40, 55], reduction: [.05, .09, .13] },
+  shoes: { name: "防滑鞋", description: "加快移动并减免普通减速", prices: [25, 35, 50], speed: [.02, .035, .05], slow: [.12, .22, .32] },
+  pack: { name: "水箱背包", description: "增加备用储水容量，储水产生负重", prices: [25, 35, 50], capacity: [20, 30, 40] },
 } as const;
 export type Gear = keyof typeof GEAR;
+export const GEAR_IDS = Object.keys(GEAR) as Gear[];
+const percent = (value: number) => Math.round(value * 1000) / 10 + "%";
+export function gearBenefit(id: Gear, level: number) {
+  const index = level - 1;
+  switch (id) {
+    case "coat": return "对手湿透减免 " + percent(GEAR.coat.reduction[index]);
+    case "shoes": return "移速 +" + percent(GEAR.shoes.speed[index]) + " · 普通减速抵抗 " + percent(GEAR.shoes.slow[index]);
+    case "pack": return "备用储水 +" + GEAR.pack.capacity[index];
+    case "goggles": return "水域湿透积累减免 " + percent(GEAR.goggles.wetRate[index]);
+  }
+}
+export const ECONOMY = {
+  startCoins: 15, knockout: 15, tankPerCoin: 4, transferRate: .04, transferCap: 4,
+  weaponCooldown: 30, stationRange: 2.15,
+} as const;
 export const RULES = {
   halfX: 39,
   halfZ: 26,
@@ -112,7 +127,6 @@ export const RULES = {
   reset: 4,
   recoveryDelay: 4.3,
   recoveryRate: 8,
-  coatFactor: 0.73,
   assistWindow: 8,
   baseSpeed: 10.2,
   acceleration: 8.5,
@@ -144,7 +158,6 @@ export const RULES = {
   soapRadius: 1.8,
   poolFill: 4.8,
   autoFillDelay: 1.5,
-  packCapacity: 52,
   packFill: 27,
   packPenalty: 0.16,
   swapTime: 0.23,
@@ -179,14 +192,6 @@ export const RULES = {
   bubbleRadius: 3,
   bubbleDuration: 6,
   bucketArc: 0.69,
-  startCoins: 115,
-  passiveCoins: 3,
-  incomeEvery: 3,
-  goalCoinRate: 0.62,
-  resetCoins: 17,
-  assistCoins: 12,
-  supportCoins: 5,
-  catchupAt: 95,
   shotRadius: 0.31,
   shotSpread: 0.27,
   shotActorPadding: 0.13,
@@ -226,6 +231,10 @@ export const BASES: Point[] = [
   { x: -20, z: 7.8 },
   { x: 20, z: -7.8 },
 ];
+export const WEAPON_STATIONS = [
+  { x: BASES[0].x - 2.55, z: BASES[0].z },
+  { x: BASES[1].x + 2.55, z: BASES[1].z },
+] as const;
 export const SOURCES = [
   { ...BASES[0], type: "base", team: 0 },
   { ...BASES[1], type: "base", team: 1 },
@@ -411,16 +420,15 @@ export const CREW = {
     activeRecharge: 1,
     runThreshold: 1.5,
     runMinSpeed: 5,
-    runMultiplier: 2.05,
+    runMultiplier: 1.28,
     runDuration: 1.9,
-    runSpeedLimit: 1.12,
     returnFactor: .20,
     returnAnimation: .32,
     refillMultiplier: 4,
-    shotFactor: .30,
+    shotFactor: .72,
     shotDuration: 1.8,
     chargeMultiplier: 4,
-    slideMultiplier: 1.8,
+    slideMultiplier: 1.15,
     slideFactor: .92,
   },
 } as const;

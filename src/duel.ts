@@ -138,7 +138,7 @@ export class DuelSync {
       remaining: match.remaining,
       scores: match.scores,
       winner: match.winner,
-      actors: match.actors.map(({ gear, contributions, ...actor }) => actor),
+      actors: match.actors.map(({ gear, contributions, ownedWeapons, storedWater, ...actor }) => actor),
       shots: match.shots,
       beams: match.beams,
       zones: match.zones,

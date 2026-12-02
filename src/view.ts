@@ -1,14 +1,14 @@
 import { avatar, poseAvatar, type Avatar } from "./character.ts";
-import { prepareComic, setComicMultisampling } from "./comic-actor.ts";
+import { prepareComic, setComicMultisampling, upgradeComic } from "./comic-actor.ts";
 import { prepareArenaTextures } from "./arena-textures.ts";
-import type { LoadingStep } from "./loading-scene.ts";
+import type { LoadingProgress, LoadingStep } from "./loading-scene.ts";
 import { prepareEquipment } from "./comic-grip.ts";
 import { ComicEffects } from "./comic-effects.ts";
 import * as T from "three";
 import { Effects } from "./effects.ts";
 import { balloonHeight, type Match, shallow, shadowed } from "./game.ts";
 import { CREW, HOSES, POOLS, RULES as R, TANKS, TEAMS, WEAPONS } from "./config.ts";
-import type { Point } from "./config.ts";
+import type { CrewId, Point } from "./config.ts";
 import type { Actor, Event } from "./game.ts";
 import { ball, box, makeArena, mesh, ring, sphereGeo } from "./models.ts";
 
@@ -410,7 +410,7 @@ export class View {
     const next = clamp(
       this.resolution + change,
       this.quality === "high" ? (this.software ? .70 : .88) :
-        this.software ? .42 : this.quality === "low" ? .61 : .71,
+        this.software ? .49 : this.quality === "low" ? .64 : .75,
       this.scaleLimit,
     );
     if (Math.abs(next - this.resolution) >= 0.006) {
@@ -438,40 +438,81 @@ export class View {
     });
   }
   private uploaded = new WeakMap<T.Texture, number>();
+  private artController?: AbortController;
+  private fullArtQueue: CrewId[] = [];
+  private upgradingArt = false;
 
-  async warmMatch(match: Match, report: (step: LoadingStep) => void, begin: (...steps: LoadingStep[]) => void) {
-    const crews = new Set(match.actors.map((actor) => actor.crew ?? "rush"));
-    const ready = async <T>(step: LoadingStep, task: Promise<T>) => {
-      const result = await task;
-      report(step);
-      return result;
+  private async upgradeMatchArt() {
+    if (this.upgradingArt) return;
+    this.upgradingArt = true;
+    try {
+      while (this.artController && this.fullArtQueue.length) {
+        // Spread original texture uploads across frames after the player enters.
+        await new Promise<void>(resolve => setTimeout(resolve, 150));
+        const signal = this.artController?.signal;
+        const crew = this.fullArtQueue.shift();
+        if (!signal || !crew) continue;
+        const upgraded = await upgradeComic(crew, this.renderer.capabilities.maxTextureSize, signal).catch(() => false);
+        if (upgraded) this.needsRender = true;
+      }
+    } finally {
+      this.upgradingArt = false;
+    }
+  }
+
+  async warmMatch(
+    match: Match,
+    report: (step: LoadingStep, count?: LoadingProgress) => void,
+    begin: (...steps: LoadingStep[]) => void,
+    active: () => boolean,
+  ) {
+    const crews = [...new Set(match.actors.map(actor => actor.crew ?? "rush"))];
+    const crewCount = crews.length;
+    const uploadCount = crewCount + 1;
+    let next = 0;
+    let decoded = 0;
+    let uploaded = 0;
+    begin("crew", "equipment", "effects", "gpu");
+    report("crew", { done: 0, total: crewCount });
+    report("gpu", { done: 0, total: uploadCount });
+
+    const upload = (texture: T.Texture) => {
+      if (this.uploaded.get(texture) === texture.version) return;
+      this.renderer.initTexture(texture);
+      this.uploaded.set(texture, texture.version);
     };
-    begin("crew", "equipment", "effects");
-    const [atlases, gear, effects] = await Promise.all([
-      ready("crew", Promise.all(Array.from(crews, prepareComic))),
-      ready("equipment", Promise.all((["manual", "electric", "charge", "bucket", "goggles", "coat"] as const).map(prepareEquipment))),
-      ready("effects", prepareArenaTextures()),
-    ]);
-    begin("gpu");
-    for (const atlas of atlases) {
-      const limit = this.renderer.capabilities.maxTextureSize;
-      const image = atlas.image as HTMLImageElement;
-      if (Math.max(image.width, image.height) > limit)
-        throw new Error("角色图集超过当前设备支持的纹理尺寸");
-    }
-    for (const texture of atlases) {
-      if (this.uploaded.get(texture) === texture.version) continue;
-      // Large level-zero uploads and mip generation are deliberately separated by paints.
-      await new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
-      this.renderer.initTexture(texture);
-      this.uploaded.set(texture, texture.version);
-    }
-    for (const texture of [...gear, ...effects]) {
-      if (this.uploaded.get(texture) === texture.version) continue;
-      this.renderer.initTexture(texture);
-      this.uploaded.set(texture, texture.version);
-    }
-    report("gpu");
+    const prepareCrew = async () => {
+      while (active() && next < crewCount) {
+        const texture = await prepareComic(crews[next++]!);
+        if (!active()) return;
+        report("crew", { done: ++decoded, total: crewCount });
+        const { width, height } = texture.image as ImageBitmap | HTMLImageElement;
+        if (Math.max(width, height) > this.renderer.capabilities.maxTextureSize)
+          throw new Error("角色图集超过当前设备支持的纹理尺寸");
+        if (this.uploaded.get(texture) !== texture.version) {
+          // Let the browser paint progress between large mipmap uploads, even after a tab switch.
+          await new Promise<void>(resolve => setTimeout(resolve, 0));
+          if (!active()) return;
+          upload(texture);
+        }
+        report("gpu", { done: ++uploaded, total: uploadCount });
+      }
+    };
+    const prepareOtherTextures = async () => {
+      const ready = async (step: LoadingStep, task: Promise<T.Texture[]>) => {
+        const textures = await task;
+        if (active()) report(step);
+        return textures;
+      };
+      const [gear, effects] = await Promise.all([
+        ready("equipment", Promise.all((["manual", "electric", "charge", "bucket", "goggles", "coat"] as const).map(prepareEquipment))),
+        ready("effects", prepareArenaTextures()),
+      ]);
+      if (!active()) return;
+      for (const texture of [...gear, ...effects]) upload(texture);
+      report("gpu", { done: ++uploaded, total: uploadCount });
+    };
+    await Promise.all([prepareOtherTextures(), ...Array.from({ length: Math.min(3, crewCount) }, prepareCrew)]);
   }
   get animationDebug() {
     return import.meta.env.DEV ? this.avatars[0]?.comic?.debug : undefined;
@@ -533,6 +574,10 @@ export class View {
     this.trailAt = [];
     this.focus.set(match.player.x * 0.85, 0, match.player.z * 0.9);
     this.distance = 28;
+    this.artController?.abort();
+    this.artController = new AbortController();
+    this.fullArtQueue = [...new Set(match.actors.map(actor => actor.crew ?? "rush"))];
+    void this.upgradeMatchArt();
   }
   replacePlayer(match: Match) {
     const id = match.player.id;
@@ -540,8 +585,14 @@ export class View {
     this.scene.remove(this.avatars[id].root);
     this.avatars[id] = this.makeAvatar(match.player);
     this.needsRender = true;
+    const crew = match.player.crew ?? "rush";
+    this.fullArtQueue = [crew, ...this.fullArtQueue.filter(queued => queued !== crew)];
+    void this.upgradeMatchArt();
   }
   leaveMatch() {
+    this.artController?.abort();
+    this.artController = undefined;
+    this.fullArtQueue = [];
     this.debugHitRange(false);
     this.debugNozzle(false);
     this.clearAvatars();
@@ -572,7 +623,7 @@ export class View {
     );
     this.markers.classList.toggle(
       "burst-smear",
-      this.motionBlur && (burst || swift),
+      !this.constrained && this.motionBlur && (burst || swift),
     );
     if (streakStrength !== this.speedFade) {
       this.markers.style.setProperty("--speed-fade", String(streakStrength));
@@ -702,23 +753,8 @@ export class View {
     const discharge = e.owner !== undefined && (e.kind === "shot" || e.kind === "beam" || e.kind === "bucket");
     if (discharge) this.nozzles.push(e);
     else if (this.effects > 0) this.comicFx.event(e, actor);
-    if (
-      e.owner === match.player.id &&
-      ["momentum", "skill-rush", "skill-pulse", "goal", "fill-end"].includes(
-        e.kind,
-      )
-    )
-      this.pop(
-        {
-          momentum: "RUSH!",
-          "skill-rush": "WHOOSH!",
-          "skill-pulse": "ZAP!",
-          goal: "SPLASH!",
-          "fill-end": "FULL!",
-        }[e.kind]!,
-        e,
-        e.kind === "skill-pulse" ? "#c5f0ff" : "#edff91",
-      );
+    if (e.owner === match.player.id && e.kind === "goal") this.pop("SPLASH!", e, "#b6ebff");
+    if (e.owner === match.player.id && e.kind === "fill-end") this.pop("FULL!", e, "#fff39a");
     if (
       e.kind.startsWith("skill-") &&
       e.kind !== "skill-overclock" &&
@@ -726,11 +762,7 @@ export class View {
       actor?.crew
     )
       this.splash(e.x, e.z, 0.5, 18, CREW[actor.crew].color, 3.6, e.angle);
-    if (e.kind === "steam-heal" && e.value) {
-      this.splash(e.x, e.z, 1.45, 12, 0xfff0d4, 2.8);
-      if (e.owner === match.player.id || e.target === match.player.id)
-        this.pop("−" + Math.round(e.value) + " 湿透", e, "#d8ffd0");
-    }
+    if (e.kind === "steam-heal" && e.value) this.splash(e.x, e.z, 1.45, 12, 0xfff0d4, 2.8);
     if (e.kind === "shield-break")
       this.splash(e.x, e.z, 0.95, 18, 0xc4b3ff, 4.3);
     if (e.kind === "finn-water") this.splash(e.x, e.z, 0.35, 22, 0xa2eeff, 5);
@@ -801,7 +833,6 @@ export class View {
       case "flag":
         this.splash(e.x, e.z, 0.9, 48, 0xe8fdff, 8.2);
         this.splash(e.x, e.z, 0.35, 15, 0x87ebe9, 5.8);
-        this.pop("SOAKED!", e, "#ffffff");
         break;
       case "return":
       case "surge":
@@ -836,9 +867,9 @@ export class View {
     node.dataset.x = String(p.x);
     node.dataset.z = String(p.z);
     this.markers.append(node);
-    while (this.markers.childElementCount > 14)
+    while (this.markers.childElementCount > 7)
       this.markers.firstElementChild?.remove();
-    window.setTimeout(() => node.remove(), 920);
+    window.setTimeout(() => node.remove(), 740);
   }
   splash(
     x: number,
@@ -894,7 +925,7 @@ export class View {
     const time = this.clock;
     this.water.animate(
       time * this.effects,
-      this.constrained && this.quality !== "high",
+      this.constrained,
     );
     const p = match?.player;
     this.beamOwners.clear();
@@ -950,7 +981,7 @@ export class View {
         winner,
         this.camera,
         !!match?.surge,
-        !this.speedLines || (this.constrained && i !== 0),
+        !this.speedLines || this.constrained,
         i === p?.id && cursor
           ? this.weaponAim.set(cursor.x, 1.06, cursor.z)
           : undefined,
@@ -981,8 +1012,14 @@ export class View {
             Math.atan2(-a.vz, -a.vx),
           );
         }
-        if (
-          (speed > R.baseSpeed * 1.12 ||
+        const timeRun = a.clockwork?.action === "run";
+        const timeSlide = a.clockwork?.action === "slide";
+        if (a.slide && time > (this.trailAt[i] ?? 0)) {
+          this.trailAt[i] = time + (this.constrained ? .21 : .12);
+          this.feedback.trail(a, .82, timeSlide ? 0xffe486 : 0xe5f7ff);
+        } else if (
+          !a.slide && (speed > R.baseSpeed * 1.12 ||
+            (timeRun && speed > 4) ||
             ((a.burstUntil > (match?.time ?? 0) ||
               a.skill.swift > (match?.time ?? 0)) &&
               speed > 2)) &&
@@ -990,24 +1027,16 @@ export class View {
         ) {
           const swift = a.skill.swift > (match?.time ?? 0);
           this.trailAt[i] =
-            time + (this.constrained && i > 0 ? 0.24 : swift ? 0.074 : 0.12);
+            time + (this.constrained ? .24 : timeRun ? .16 : swift ? .074 : .12);
           this.feedback.trail(
             a,
             0.75 + speed * 0.035,
-            swift
+            timeRun ? 0xffe996 : swift
               ? 0x6effcf
               : a.boost || match?.surge || a.burstUntil > (match?.time ?? 0)
                 ? 0xe4fa79
                 : 0xd5ebe6,
           );
-        }
-        if (a.slide && time > (this.trailAt[i] ?? 0)) {
-          const timeSlide = a.clockwork?.action === "slide";
-          this.trailAt[i] = time + (timeSlide ? .06 : .095);
-          this.feedback.trail(a, timeSlide ? 1.25 : .82, timeSlide ? 0xffe486 : 0xe5f7ff);
-        } else if (a.clockwork?.action === "run" && speed > 4 && time > (this.trailAt[i] ?? 0)) {
-          this.trailAt[i] = time + .105;
-          this.feedback.trail(a, .90, 0xffe996);
         }
         if (
           a.crew === "snowball" &&
@@ -1112,6 +1141,8 @@ export class View {
           this.suction.instanceColor.needsUpdate = true;
       }
       if (
+        !this.constrained &&
+        p.clockwork?.action !== "run" && p.clockwork?.action !== "slide" &&
         this.motionBlur &&
         this.dynamicCamera &&
         (!this.avatars[0].comic ||
@@ -1209,20 +1240,16 @@ export class View {
     }
     this.nozzles.length = 0;
     this.activeNozzles.fill(undefined);
-    for (const actor of match?.actors ?? []) {
-      if (
-        !this.avatars[actor.id]?.root.visible ||
-        (!actor.shot && !this.beamOwners.has(actor.id))
-      )
-        continue;
-      let cached = this.muzzleCache.get(actor.id);
+    // Continuous beams track the hands. Discrete shots keep their launch outlet.
+    for (const id of this.beamOwners) {
+      const avatar = this.avatars[id];
+      if (!avatar?.root.visible || match.actors[id].hose >= 0) continue;
+      let cached = this.muzzleCache.get(id);
       if (!cached) {
         cached = new T.Vector3();
-        this.muzzleCache.set(actor.id, cached);
+        this.muzzleCache.set(id, cached);
       }
-      if (actor.hose < 0)
-        this.activeNozzles[actor.id] =
-          this.avatars[actor.id]?.comic?.nozzle(cached);
+      this.activeNozzles[id] = avatar.comic?.nozzle(cached);
     }
     if (import.meta.env.DEV && this.debugOutlet) {
       const hose = match && match.player.hose >= 0 ? HOSES[match.player.hose] : undefined;
@@ -1230,7 +1257,7 @@ export class View {
         this.avatars[p?.id ?? 0]?.comic?.nozzle(this.debugOutlet.position);
       this.debugOutlet.visible = Boolean(this.debugOutlet.userData.enabled && anchor);
     }
-    this.feedback.render(paused ? 0 : dt, match, blend, this.activeNozzles, this.shotOutlets);
+    this.feedback.render(paused ? 0 : dt, match, this.viewFrustum, blend, this.activeNozzles, this.shotOutlets);
     if (this.shotOutlets.size) {
       this.liveOutlets.clear();
       if (match) for (const shot of match.shots)

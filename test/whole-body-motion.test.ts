@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { SpriteTrigger, wholeBodyCel, type WholeBodyClips } from "../src/whole-body-motion.ts";
 import { TurnClock, turnDuration } from "../src/comic-motion.ts";
@@ -194,4 +195,35 @@ test("上下跑射由实际移动方向选择片段，鼠标换边时步态和�
       assert.equal(clip.mirror, false);
     }
   }
+});
+
+
+test("超载左右跑射和持桶跑步有八个姿势，待机使用独立的站立循环", () => {
+  const path = new URL("../assets/characters/review/overclock-clips.json", import.meta.url);
+  const atlas = JSON.parse(readFileSync(path, "utf8")) as {
+    clips: WholeBodyClips;
+    equipment: Record<string, WholeBodyClips>;
+  };
+  for (const clips of [atlas.clips, atlas.equipment.electric, atlas.equipment.charge, atlas.equipment.hose]) {
+    for (const [move, aim] of [["right", "right"], ["right", "left"], ["left", "left"], ["left", "right"]] as const) {
+      const poses = Array.from({ length: 8 }, (_, step) =>
+        wholeBodyCel(clips, "run", move, aim, true, step / 8)?.frame,
+      );
+      assert.equal(new Set(poses).size, 8);
+      assert.ok(poses.every(frame => frame !== undefined));
+    }
+  }
+
+  const bucket = atlas.equipment.bucket;
+  const idle = [0, .25, .5, .75].map(phase =>
+    wholeBodyCel(bucket, "idle", "right", "right", false, phase)?.frame,
+  );
+  const running = Array.from({ length: 8 }, (_, step) =>
+    wholeBodyCel(bucket, "run", "right", "right", false, step / 8)?.frame,
+  );
+  assert.equal(new Set(idle).size, 3);
+  assert.equal(new Set(running).size, 8);
+  assert.ok(idle.every(frame => frame !== undefined && !running.includes(frame)));
+  assert.equal(wholeBodyCel(bucket, "run", "front", "right", true, .5)?.mirror, false);
+  assert.equal(wholeBodyCel(bucket, "run", "back", "left", true, .5)?.mirror, false);
 });

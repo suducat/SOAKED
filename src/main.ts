@@ -1,17 +1,14 @@
 import "./match-hud.css";
-import { createLoadingScene, type LoadingStep } from "./loading-scene.ts";
+import { createLoadingScene, type LoadingProgress, type LoadingStep } from "./loading-scene.ts";
 import { scenePortrait as crewPortrait } from "./scene-art.ts";
 import { equipmentImage } from "./equipment-image.ts";
 import "./style.css";
-import "./recovered-front.css";
-import { guideScene } from "./guide.ts";
 import {
   BASES,
   CREW,
   CREW_IDS,
   DRY_ZONES,
   GADGETS,
-  GEAR,
   OBSTACLES,
   POOLS,
   PROMENADES,
@@ -19,10 +16,11 @@ import {
   TANKS,
   TEAMS,
   WEAPONS,
+  WEAPON_STATIONS,
   WALLS,
 } from "./config.ts";
 import type { CrewId, Point, Weapon } from "./config.ts";
-import { dryAt, finnSwimming, Match, neutral, shallow, shadowReady, shadowed } from "./game.ts";
+import { dryAt, finnSwimming, Match, neutral, packCapacity, shallow, shadowReady, shadowed } from "./game.ts";
 import { cardArt } from "./card-art.ts";
 import { unavailable } from "./shop.ts";
 import type { Event, Input, Loadout } from "./game.ts";
@@ -33,6 +31,9 @@ import { DuelLink, DuelSync, duelAvailable } from "./duel.ts";
 import { ROOM_CODE, type ServerMessage } from "./duel-protocol.ts";
 import { poolRadii } from "./pool.ts";
 import { lobbyScene, loadoutScene, switchLoadoutMember } from "./front-scenes.ts";
+
+import { guideScene, labScene, resultScene, weaponStationScene, type Category } from "./competition-ui.ts";
+import { HIGHLIGHTS } from "./highlights.ts";
 
 const get = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
@@ -114,6 +115,7 @@ const controlled = new Set([
   "Space",
   "KeyR",
   "KeyE",
+  "KeyF",
   "KeyQ",
   "Tab",
   "Escape",
@@ -148,9 +150,10 @@ let mode:
   | "pause"
   | "guide"
   | "lab"
+  | "station"
   | "settings"
   | "result" = "menu";
-let guideChapter = 0;
+let labCategory: Category = "weapon", labItem = "manual", guideChapter = 0;
 let settingsBack: "menu" | "pause" = "menu";
 let board = false,
   notice = "",
@@ -161,6 +164,8 @@ let board = false,
   resultAt = 0,
   streak = 0,
   streakUntil = 0;
+let effectUntil = 0, highlightUntil = 0, highlightPriority = 0;
+let effectAnimation: Animation | undefined, highlightAnimation: Animation | undefined;
 let settings = {
   volume: 55,
   shake: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 65,
@@ -202,8 +207,6 @@ const pct = (x: number, max: number) =>
   Math.min(100, Math.round((x / max) * 100));
 const btn = (label: string, action: string, style = "") =>
   `<button type="button" class="${style}" data-action="${action}">${label}</button>`;
-const hint = (key: string, text: string) =>
-  `<span><kbd>${key}</kbd> ${text}</span>`;
 
 function clearInput() {
   leftStick.reset();
@@ -223,12 +226,16 @@ function clearInput() {
 }
 let celebrationUntil = 0;
 function go(next: typeof mode) {
-  if (mode === "loading" && next !== "loading") loading = undefined;
+  if (mode === "loading" && next !== "loading") {
+    loading?.controller.abort();
+    loading = undefined;
+  }
   celebrationUntil = next === "result" ? performance.now() + 2200 : 0;
   clearInput();
   if (next !== "play") document.body.style.removeProperty("--frost");
   if (match && mode !== "shop" && next !== "shop") match.player.charge = 0;
   mode = next;
+  if (next !== "result") board = false;
   if (view) view.needsRender = true;
   document.body.dataset.mode = mode;
   updateTouchMode(touchMode);
@@ -238,7 +245,8 @@ function go(next: typeof mode) {
     mode === "menu" ||
     mode === "duel" ||
     mode === "crew" ||
-    (mode === "guide" || mode === "lab") ||
+    mode === "guide" ||
+    mode === "lab" ||
     (mode === "settings" && !match);
   reticle.hidden = mode !== "play";
   paintOverlay();
@@ -259,50 +267,66 @@ function mainMenu() {
   match = null;
   go("menu");
 }
-let loading: ReturnType<typeof createLoadingScene> | undefined;
+let loading: (ReturnType<typeof createLoadingScene> & {
+  controller: AbortController;
+  failed: boolean;
+  training: boolean;
+}) | undefined;
 async function start(training: boolean, online?: DuelSync) {
-  const sequence = createLoadingScene(!settings.dynamic || matchMedia("(prefers-reduced-motion: reduce)").matches);
+  if (!online && mode !== "crew" && (mode !== "loading" || !loading?.failed)) return;
+  loading?.controller.abort();
+  const controller = new AbortController();
+  const sequence = {
+    ...createLoadingScene(!settings.dynamic || matchMedia("(prefers-reduced-motion: reduce)").matches),
+    controller, failed: false, training,
+  };
   loading = sequence;
   sound.init();
   go("loading");
-  const active = () => loading === sequence && mode === "loading";
-  const report = (step: LoadingStep) => { if (active()) sequence.report(step); };
-  report("sound");
+  const active = () => loading === sequence && mode === "loading" && !controller.signal.aborted;
   const nextMatch = online?.match ?? new Match(training, Math.random, true, selected, selectedWeapon);
+  const cancelled = new Promise<void>(resolve =>
+    controller.signal.addEventListener("abort", () => resolve(), { once: true }));
   let timer = 0;
+  let resetTimeout = () => {};
+  const watchdog = new Promise<never>((_, reject) => {
+    resetTimeout = () => {
+      clearTimeout(timer);
+      timer = window.setTimeout(() => reject(new Error("竞技场资源加载超时，请重试。")), 55000);
+    };
+  });
+  const report = (step: LoadingStep, count?: LoadingProgress) => {
+    if (!active()) return;
+    sequence.report(step, count);
+    resetTimeout();
+  };
+  report("sound");
   try {
     const prepare = async () => {
-      // Yield a paint before synchronous scene construction on a cold entry.
       const [{ View }] = await Promise.all([
         loadViewModule(),
-        new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+        new Promise<void>(resolve => setTimeout(resolve, 0)),
       ]);
       if (!active()) return;
-      sequence.report("engine", "map");
+      report("engine");
       sequence.begin("map");
       if (!view) {
         view = new View(canvas, get("world"));
         syncSettings();
       }
-      sequence.report("map", "crew");
-      await view.warmMatch(nextMatch, report, (...steps) => sequence.begin(...steps));
-      if (active()) {
-        sequence.begin("scene");
-        view.attach(nextMatch);
-      }
+      report("map");
+      await view.warmMatch(nextMatch, report, (...steps) => sequence.begin(...steps), active);
     };
-    await Promise.race([
-      prepare(),
-      new Promise<never>((_, reject) => {
-        timer = window.setTimeout(() => reject(new Error("竞技场资源加载超时。")), 30000);
-      }),
-    ]);
-    if (!active()) return;
+    await Promise.race([prepare(), watchdog, cancelled]);
+    if (!active() || !view) return;
+    sequence.begin("scene");
+    view.attach(nextMatch);
   } catch (error) {
     if (!active()) return;
     console.error(error);
+    controller.abort();
+    sequence.failed = true;
     sequence.fail(error instanceof Error ? error.message : "竞技场加载失败，请重试。");
-    loading = undefined;
     if (online) endDuel("竞技场加载失败，请重试。");
     return;
   } finally {
@@ -310,6 +334,7 @@ async function start(training: boolean, online?: DuelSync) {
   }
   match = nextMatch;
   if (!training && !online) match.countdown = R.matchCountdown;
+  effectUntil = highlightUntil = highlightPriority = 0;
   if (training) match.player.coins = 999;
   sequence.report("scene");
   hud.replaceChildren();
@@ -445,14 +470,9 @@ function selectMember(training: boolean) {
 }
 
 function preloadLoadout() {
-  const portrait = overlay.querySelector<HTMLImageElement>(".front-loadout .front-art");
   const initial = selected;
-  if (!portrait) return;
-  const loaded = portrait.complete && portrait.naturalWidth > 0 ? Promise.resolve() : portrait.decode();
-  void loaded.then(async () => {
-    if (mode !== "crew" || !portrait.isConnected || selected !== initial) return;
-    const { preloadMatchArt } = await loadViewModule();
-    if (mode === "crew" && selected === initial) await preloadMatchArt([initial]);
+  void loadViewModule().then(({ preloadMatchArt }) => {
+    if (mode === "crew" && selected === initial) return preloadMatchArt([initial]);
   }).catch(() => {});
 }
 function announce(text: string, seconds = 1.7) {
@@ -502,46 +522,8 @@ function paintOverlay() {
       <label>画质 <select data-setting="quality">${(["low", "standard", "high"] as const).map((q, i) => `<option value="${q}" ${q === settings.quality ? "selected" : ""}>${["低", "标准", "高"][i]}</option>`).join("")}</select></label></section>`;
     return;
   }
-  if (mode === "guide") {
-    overlay.innerHTML = guideScene(guideChapter);
-    return;
-  }
-  if (mode === "lab") {
-    overlay.innerHTML = `<section class="dialog guide"><div class="dialog-top"><h1>装备图鉴</h1>${btn("返回", "menu", "plain")}</div>
-      <p>向对方水箱注水。浅水只为手动及蓄力水枪的备用弹夹缓慢蓄水；其他容器请到水源按 R。</p>
-      ${Object.entries(WEAPONS)
-        .map(
-          ([id, w]) =>
-            `<div class="guide-row guide-weapon"><img src="${equipmentImage(id as Weapon)}" alt=""><b style="--accent:#${w.color.toString(16)}">${w.name}</b><span>${w.role} · ${w.clips} × ${w.capacity} 水量</span></div>`,
-        )
-        .join("")}
-      ${[...Object.values(GEAR), ...Object.values(GADGETS)]
-        .map(
-          (g) =>
-            `<div class="guide-row"><b>${g.name}</b><span>${g.description}</span></div>`,
-        )
-        .join("")}
-      <div class="controls-list">${[
-        ["左摇杆", "移动"],
-        ["右摇杆", "推出瞄准射击，蓄力水枪松手发射"],
-        ["WASD", "移动"],
-        ["鼠标", "瞄准 / 喷射"],
-        ["水花爆发", "每轮最后 10 秒"],
-        ["Space", "滑铲"],
-        ["R", "换弹 / 水源装水"],
-        ["E", "固定水管"],
-        ["Q", "战术道具"],
-        ["鼠标右键", "主动技能"],
-        ["V", "训练场切换成员"],
-        ["卡牌", "轮间购买，训练场按 B"],
-        ["Q 道具", "锁定最近对手，水球无目标时可预瞄"],
-        ["鼠标长按", "持续喷射 / 蓄力"],
-        ["Tab", "双方数据"],
-        ["Esc", "暂停"],
-      ]
-        .map(([k, v]) => hint(k, v))
-        .join("")}</div>
-      ${btn("前往训练场", "training", "primary")}</section>`;
+  if (mode === "lab" || mode === "guide") {
+    overlay.innerHTML = mode === "lab" ? labScene(labCategory, labItem) : guideScene(guideChapter);
     return;
   }
   if (!match) return;
@@ -553,35 +535,14 @@ function paintOverlay() {
   if (match.duel) {
     const local = match.player.team;
     const result = match.winner === "draw" ? "平局" : match.winner === local ? "胜利" : "落败";
-    overlay.innerHTML = `<section class="dialog result"><h1>${result}</h1>
+    overlay.innerHTML = `<section class="dialog result duel-result"><h1>${result}</h1>
       <p>使对手湿透出局次数</p>
       <p>你 ${match.scores[local]} · 好友 ${match.scores[1 - local]}</p>
       <div class="result-actions">${btn("再来一局", "duel-rematch", "primary")}${btn("主菜单", "menu", "secondary")}</div></section>`;
     return;
   }
-  const a = match.player,
-    s = a.stats,
-    won = match.winner === 0;
-  overlay.innerHTML = `<section class="dialog result"><div class="edition">水箱大战 · 对局结束</div>
-    ${a.crew ? `<img class="result-portrait" src="${crewPortrait(a.crew)}" alt="">` : ""}
-    <h1>${match.winner === "draw" ? "平局" : won ? "碧浪胜利！" : "珊瑚胜利！"}</h1>
-    <div class="final-score"><span>${scoreText(match.scores[0])}</span><i>:</i><span>${scoreText(match.scores[1])}</span></div>
-    <div class="stats">${[
-      ["个人注水", Math.round(s.goal)],
-      [
-        "团队目标贡献",
-        Math.round((100 * s.goal) / Math.max(1, match.scores[0])) + "%",
-      ],
-      ["使对手湿透出局", s.tags],
-      ["助攻", s.assists],
-      ["投放 / 加速辅助", s.support],
-      ["命中水花", s.hits],
-      ["消耗水量", Math.round(s.used)],
-      ["主动补给", Math.round(s.refilled)],
-    ]
-      .map(([label, v]) => `<div><b>${v}</b><span>${label}</span></div>`)
-      .join("")}</div>
-    <div class="result-actions">${btn("重新比赛", "start", "primary")}${btn("主菜单", "menu", "secondary")}</div></section>`;
+  if (mode === "station") overlay.innerHTML = weaponStationScene(match);
+  if (mode === "result") overlay.innerHTML = resultScene(match);
 }
 
 let clipKey = "";
@@ -612,10 +573,12 @@ function paintCard(index: number, replacement = false) {
     `[data-slot="${index}"]`,
   )!;
   const o = match.shop.cards[index];
+  if (o?.level) card.dataset.level = String(o.level);
+  else delete card.dataset.level;
   if (replacement || !card.firstElementChild)
     card.innerHTML = o
-      ? `<small>${types[o.type]}</small>
-      <i class="card-icon" aria-hidden="true"><img src="${o.type === "weapon" ? equipmentImage(o.id as Weapon) : cardArt(o.id)}" alt=""></i>
+      ? `<small>${types[o.type]}${o.level ? " · LV." + o.level : ""}</small>
+      <i class="card-icon" aria-hidden="true"><img src="${o.type === "weapon" || o.id === "coat" || o.id === "goggles" ? equipmentImage(o.id as Weapon | "coat" | "goggles") : cardArt(o.id)}" alt=""></i>
       <strong>${o.name}</strong><span>${o.description}</span>
       <footer><b>◆ ${o.cost}</b><em></em></footer>`
       : "<strong>本轮商品已选完</strong>";
@@ -661,7 +624,12 @@ function readyShop() {
 function setupHUD() {
   hud.innerHTML = `<span class="hud-brand" aria-hidden="true">SOAKED<i>!</i></span><header class="scoreboard"><div class="team aqua"><div><b><i aria-hidden="true">≋</i> 碧浪</b><strong id="score0"></strong></div><div class="meter"><i id="fill0"></i></div></div>
   <div class="timer"><strong id="clock"></strong><span id="match-type">水箱大战</span><small id="duel-hud-status"></small></div>
-  <div class="team coral"><div><b>珊瑚 <i aria-hidden="true">✦</i></b><strong id="score1"></strong></div><div class="meter"><i id="fill1"></i></div></div></header>
+  <div class="team coral"><div><b>珊瑚 <i aria-hidden="true">✦</i></b><strong id="score1"></strong></div><div class="meter"><i id="fill1"></i></div></div>
+    <div class="match-feedback">
+      <div id="match-highlight" class="highlight-sticker" role="status" hidden><b id="highlight-title"></b><small id="highlight-reward"></small></div>
+      <div id="comic-hit-word" class="comic-hit-word" hidden></div>
+      <div class="notice" id="notice" hidden></div>
+    </div></header>
   <section class="status match-vitals" aria-label="湿透与连击">
     <div class="hud-liquid"><div class="wet-label"><span><i aria-hidden="true">◒</i> 湿透值</span><b id="wet-value"></b></div>
     <div class="vitals-meter wet"><i id="wet-meter"></i></div></div>
@@ -678,8 +646,13 @@ function setupHUD() {
     <div class="weapon-row"><b id="weapon"></b><span><strong id="water-count"></strong><small id="water-max"></small></span></div>
     <div id="clips" class="clips"></div><div class="kit-row"><span id="pack"></span><span id="gadget"></span></div>
   </section>
-  <canvas id="map" class="minimap" width="225" height="144" aria-label="小地图"></canvas>
-  <div class="tipbar" id="prompt"></div><div class="notice" id="notice"></div><div class="overlay-stats" id="tab-board" hidden></div>
+  <aside class="match-map"><canvas id="map" class="minimap" width="225" height="144" aria-label="小地图"></canvas>
+  <div class="personal-stats" aria-label="个人战绩与水花币">
+    <span title="使对手出局">K <b id="personal-k"></b></span><span title="自身出局">D <b id="personal-d"></b></span>
+    <span title="助攻">A <b id="personal-a"></b></span><span title="有效注水">TANK <b id="personal-tank"></b></span>
+    <span class="balance" title="水花币">◆ <b id="personal-coins"></b></span>
+  </div></aside>
+  <div class="tipbar" id="prompt"></div><div class="overlay-stats" id="tab-board" hidden></div>
   `;
 }
 const write = (id: string, value: string) => {
@@ -821,7 +794,7 @@ function paintHUD() {
   write(
     "pack",
     a.gear.has("pack")
-      ? "背包 " + Math.floor(a.pack) + " / " + R.packCapacity
+      ? "背包 " + Math.floor(a.pack) + " / " + packCapacity(a)
       : "",
   );
   write(
@@ -835,6 +808,7 @@ function paintHUD() {
     hoseButton.hidden =
       a.hose < 0 &&
       (hose < 0 || shallow(a) || match.hoseReady[hose] > match.time);
+    get("touch-station").hidden = !match.atWeaponStation(a);
     const skill = get("touch-skill");
     const skillProblem = match.skillProblem(a);
     const cooldown = Math.ceil(a.skill.ready - match.time);
@@ -844,6 +818,7 @@ function paintHUD() {
     get("touch-gadget").dataset.inactive = String(!a.uses);
     write("touch-gadget-text", `道具 · ${a.uses}`);
   }
+  const station = match.atWeaponStation(a);
   const text = balloonAim
     ? touchMode
       ? "轻点场地投出 · 再按道具取消"
@@ -862,6 +837,9 @@ function paintHUD() {
               Math.ceil(a.hoseUntil - match.time) +
               " 秒" +
               (touchMode ? "" : "　E 放下")
+            : station
+              ? (touchMode ? "己方武器台" : "F 切换已解锁水具") +
+                (a.weaponReady > match.time ? " · 冷却 " + Math.ceil(a.weaponReady - match.time) + "s" : "")
             : hose >= 0 && !shallow(a) && match.hoseReady[hose] <= match.time
               ? touchMode
                 ? "可使用固定水管"
@@ -883,14 +861,22 @@ function paintHUD() {
                         : "";
   write("prompt", text);
   get("prompt").hidden = !text;
-  const active = performance.now() < noticeUntil;
+  const now = performance.now();
+  get("comic-hit-word").hidden = now >= effectUntil;
+  get("match-highlight").hidden = now >= highlightUntil;
+  write("personal-k", String(a.stats.tags));
+  write("personal-d", String(a.stats.deaths));
+  write("personal-a", String(a.stats.assists));
+  write("personal-tank", String(Math.round(a.stats.goal * 10) / 10));
+  write("personal-coins", String(a.coins));
+  const active = now < noticeUntil;
   get("notice").hidden = !active;
   if (active) write("notice", notice);
   const scores = get("tab-board");
   scores.hidden = !board;
-  if (board && match.time >= boardAt) {
+  if (board && (mode === "result" || match.time >= boardAt)) {
     boardAt = match.time + 0.24;
-    scores.innerHTML = `<h2>双方数据</h2><table><thead><tr><th>队员</th><th>注水</th><th>出局</th><th>助攻</th><th>辅助</th></tr></thead><tbody>${match.actors.map((o) => `<tr style="color:${TEAMS[o.team].css}"><td>${o.name}</td><td>${Math.floor(o.stats.goal)}</td><td>${o.stats.tags}</td><td>${o.stats.assists}</td><td>${o.stats.support}</td></tr>`).join("")}</tbody></table>`;
+    scores.innerHTML = `<h2>双方数据</h2><table><thead><tr><th>队员</th><th>注水</th><th>K</th><th>D</th><th>A</th><th>辅助</th></tr></thead><tbody>${match.actors.map((o) => `<tr style="color:${TEAMS[o.team].css}"><td>${o.name}</td><td>${Math.floor(o.stats.goal)}</td><td>${o.stats.tags}</td><td>${o.stats.deaths}</td><td>${o.stats.assists}</td><td>${o.stats.support}</td></tr>`).join("")}</tbody></table>`;
   }
   if (match.time >= mapAt) {
     drawMap();
@@ -947,6 +933,11 @@ function paintMapBackground() {
     context.fillStyle = TEAMS[i].css;
     context.fillRect(x(p.x) - 3, z(p.z) - 3, 6, 6);
   }
+  for (const [i, station] of WEAPON_STATIONS.entries()) {
+    context.strokeStyle = TEAMS[i].css;
+    context.lineWidth = 1.4;
+    context.strokeRect(x(station.x) - 2.5, z(station.z) - 2.5, 5, 5);
+  }
   for (const p of OBSTACLES) {
     if (p.kind !== "planter") continue;
     context.fillStyle = "#e4e0bf";
@@ -990,9 +981,68 @@ function paintMapBackground() {
     );
   return background;
 }
+const comicEvents: Record<string, [string, string, string?]> = {
+  flag: ["◒", "SOAKED!"],
+  "steam-heal": ["✸", "EVAPORATE!", "steam"],
+  "skill-steam": ["✸", "EVAPORATE!", "steam"],
+  "rush-swift": ["➜", "BURST!", "rush"], "skill-rush": ["➜", "BURST!", "rush"],
+  "skill-pulse": ["ϟ", "ZAP!", "pulse"],
+  momentum: ["ϟ", "BURST!"],
+  shield: ["⚡", "SHIELD!", "pulse"],
+  frozen: ["❄", "FROZEN!", "snowball"],
+  "finn-water": ["≋", "DIVE!", "finn"],
+  "skill-shadow": ["◇", "VANISH!", "shadow"],
+  "time-charged": ["◷", "CHARGED!", "overclock"],
+  "time-accelerate": ["ϟ", "OVERCLOCK!", "overclock"],
+  "time-rewind": ["↶", "REWIND!", "overclock"],
+};
+function fadeFeedback(el: HTMLElement, duration: number) {
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return el.animate([
+    { opacity: 0, transform: reduced ? "none" : "translateY(3px)" },
+    { opacity: 1, transform: "none", offset: .2 },
+    { opacity: 1, transform: "none", offset: .72 },
+    { opacity: 0, transform: reduced ? "none" : "translateY(-2px)" },
+  ], { duration, easing: "ease-out", fill: "both" });
+}
+function comicFeedback(e: Event) {
+  const now = performance.now();
+  if (e.kind === "highlight") {
+    if (e.owner !== match?.player.id || !e.highlight) return;
+    const item = HIGHLIGHTS[e.highlight];
+    if (now < highlightUntil && item.priority < highlightPriority) return;
+    const panel = get("match-highlight");
+    highlightPriority = item.priority;
+    const duration = 1360;
+    highlightUntil = now + duration;
+    panel.dataset.highlight = e.highlight;
+    write("highlight-title", item.title);
+    write("highlight-reward", "+" + e.value + " 水花币");
+    panel.hidden = false;
+    highlightAnimation?.cancel();
+    highlightAnimation = fadeFeedback(panel, duration);
+    sound.event(e, match?.player);
+    return;
+  }
+  const entry = comicEvents[e.kind];
+  if (!entry || (e.owner !== match?.player.id && e.target !== match?.player.id)) return;
+  const panel = get("comic-hit-word");
+  const [icon, title, tone] = entry;
+  if (now < effectUntil - 330 && (panel.textContent === icon + " " + title ||
+      (panel.textContent?.includes("SOAKED!") && e.kind !== "flag"))) return;
+  panel.dataset.tone = tone ?? match?.player.crew ?? "";
+  panel.textContent = icon + " " + title;
+  panel.hidden = false;
+  const duration = 780;
+  effectUntil = now + duration;
+  effectAnimation?.cancel();
+  effectAnimation = fadeFeedback(panel, duration);
+}
 function onEvent(e: Event) {
   if (!match) return;
+  if (e.kind === "highlight") { comicFeedback(e); return; }
   view?.event(e, match);
+  comicFeedback(e);
   sound.event(
     e,
     match.player,
@@ -1022,7 +1072,6 @@ function onEvent(e: Event) {
   if (e.owner === match.player.id && e.kind === "flag") {
     hitUntil = performance.now() + 420;
     hitKind = "flag";
-    announce("对手湿透出局！", 1.15);
     flashAnimation?.cancel();
     flashAnimation = flash.animate(
       [{ opacity: (0.14 * settings.flash) / 100 }, { opacity: 0 }],
@@ -1035,23 +1084,17 @@ function onEvent(e: Event) {
   }
   if (e.target === match.player.id && e.kind === "hit")
     dropUntil =
-      performance.now() + (match.player.gear.has("goggles") ? 215 : 650);
+      performance.now() + 650;
   if (e.target === match.player.id && e.kind === "stun") shockAt = match.time;
   if (e.owner === match.player.id && e.kind === "shadow-return")
     announce("影返 · 已复活", 1.4);
   if (e.owner === match.player.id && e.kind === "flag" && match.player.crew === "steam")
     steamHudUntil = match.time + 1.1;
-  if (e.target === match.player.id && e.kind === "steam-heal" && e.value)
-    announce("蒸汽恢复 −" + Math.round(e.value) + " 湿透", 1.05);
   if (e.owner === match.player.id && match.player.crew) {
     const c = CREW[match.player.crew];
-    if (e.kind === "skill-" + match.player.crew) announce(c.active, 0.9);
+    if (e.kind === "skill-" + match.player.crew && !comicEvents[e.kind]) announce(c.active, 0.9);
     if (e.kind === "skill-refresh") announce("技能已刷新 · 右键", 1.15);
-    if (e.kind === "shield") announce("超载护盾 +20", 1);
     if (e.kind === "shield-break") announce("护盾耗尽", 0.9);
-    if (e.kind === "rush-swift") announce(c.passive, 0.7);
-    if (e.kind === "finn-water") announce(c.passive, 1);
-    if (e.kind === "time-arrive") announce("已回到时间节点", 1);
   }
   if (e.owner === match.player.id && e.kind === "fill-end") announce("补给完成");
   if (e.owner === match.player.id && e.kind === "empty") announce("水量不足 · 到水源按 R");
@@ -1059,7 +1102,6 @@ function onEvent(e: Event) {
     announce("最后 10 秒 · 无限水量 · 水箱得分 ×0.7", 2.25);
   if (e.kind === "momentum" && e.owner === match.player.id) {
     momentumCue = performance.now() + 480;
-    announce("连击爆发！", 1.1);
   }
   if (e.kind === "finish") {
     resultAt = performance.now() + 1450;
@@ -1128,16 +1170,17 @@ overlay.addEventListener("click", (e) => {
       selectMember(true);
       break;
     case "crew-back":
-      mainMenu();
+      if (mode === "crew") mainMenu();
       break;
     case "crew-member":
       if (selected !== b.dataset.id) {
         selected = b.dataset.id as CrewId;
-        switchLoadoutMember(overlay, selected, preloadLoadout);
+        switchLoadoutMember(overlay, selected);
+        preloadLoadout();
       }
       break;
     case "crew-weapon":
-      if (selectedWeapon === b.dataset.id) break;
+      if (!selectionTraining || selectedWeapon === b.dataset.id) break;
       selectedWeapon = b.dataset.id as Weapon;
       for (const option of overlay.querySelectorAll(
         '[data-action="crew-weapon"]',
@@ -1145,24 +1188,54 @@ overlay.addEventListener("click", (e) => {
         option.setAttribute("aria-pressed", String(option === b));
       break;
     case "crew-confirm":
-      void start(selectionTraining);
+      if (mode === "crew") void start(selectionTraining);
+      break;
+    case "loading-retry":
+      if (mode === "loading" && loading?.failed && loading.screen.contains(b)) void start(loading.training);
+      break;
+    case "loading-return":
+      if (mode === "loading" && loading?.failed && loading.screen.contains(b)) mainMenu();
       break;
     case "menu":
       mainMenu();
       break;
     case "guide":
       guideChapter = 0;
+      guideChapter = 0;
       go("guide");
-      break;
-    case "guide-chapter":
-      if (mode === "guide") {
-        guideChapter = Number(b.dataset.id);
-        paintOverlay();
-        overlay.querySelector<HTMLButtonElement>('.guide-sidebar button[aria-pressed="true"]')?.focus();
-      }
       break;
     case "lab":
       go("lab");
+      break;
+    case "lab-category":
+      labCategory = b.dataset.id as Category;
+      labItem = "";
+      paintOverlay();
+      overlay.querySelector<HTMLButtonElement>('[data-action="lab-category"][aria-pressed="true"]')?.focus();
+      break;
+    case "lab-item":
+      labItem = b.dataset.id!;
+      paintOverlay();
+      overlay.querySelector<HTMLButtonElement>('[data-action="lab-item"][aria-pressed="true"]')?.focus();
+      break;
+    case "guide-chapter":
+      guideChapter = Number(b.dataset.id);
+      paintOverlay();
+      overlay.querySelector<HTMLButtonElement>('[data-action="guide-chapter"][aria-pressed="true"]')?.focus();
+      break;
+    case "lab-train":
+      if (b.dataset.id) selectedWeapon = b.dataset.id as Weapon;
+      selectMember(true);
+      break;
+    case "weapon-switch":
+      if (mode === "station" && match?.switchWeapon(match.player, b.dataset.id as Weapon)) {
+        go("play");
+        announce("已切换 · " + WEAPONS[match.player.weapon].name, 1.35);
+      }
+      break;
+    case "team-board":
+      board = !board;
+      paintHUD();
       break;
     case "settings":
       settingsBack = mode === "pause" ? "pause" : "menu";
@@ -1229,10 +1302,16 @@ window.addEventListener("keydown", (e) => {
   if (e.repeat) return;
   if (e.code === "Escape") {
     if (mode === "play") go("pause");
-    else if (mode === "pause") go("play");
+    else if (mode === "pause" || mode === "station") go("play");
     else if (mode === "settings") go(settingsBack);
     else if (mode === "guide" || mode === "lab" || mode === "duel" || mode === "crew" || mode === "loading")
       mainMenu();
+    return;
+  }
+  if (mode === "result" && e.code === "Tab" && !e.shiftKey) {
+    e.preventDefault();
+    board = true;
+    paintHUD();
     return;
   }
   if (mode !== "play") return;
@@ -1251,6 +1330,10 @@ function queueAction(code: string) {
   if (code === "Skill" && match) {
     const problem = match.skillProblem(match.player);
     if (problem) announce(problem, 0.7);
+  }
+  if (!match?.duel && code === "KeyF" && match?.winner === null && match.atWeaponStation(match.player)) {
+    go("station");
+    return;
   }
   if (code === "KeyB" && match?.training) {
     match.openShop();
@@ -1306,7 +1389,7 @@ window.addEventListener("keyup", (e) => {
   keys.delete(e.code);
   if (e.code === "Tab") {
     board = false;
-    if (mode === "play") paintHUD();
+    if (mode === "play" || mode === "result") paintHUD();
   }
 });
 window.addEventListener("blur", () => {
@@ -1535,7 +1618,7 @@ const tick = (now: number) => {
       now < dropUntil
         ? String(
             (Math.min(1, (dropUntil - now) / 430) *
-              (match.player.gear.has("goggles") ? 0.3 : 0.82) *
+              0.82 *
               settings.flash) /
               100,
           )
@@ -1556,6 +1639,7 @@ const tick = (now: number) => {
     mode === "countdown" ||
     mode === "crew" ||
     mode === "pause" ||
+    mode === "station" ||
     mode === "settings" ||
     mode === "result" ||
     mode === "shop";

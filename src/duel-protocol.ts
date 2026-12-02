@@ -29,7 +29,7 @@ export type DuelSnapshot = {
   remaining: number;
   scores: [number, number];
   winner: Team | "draw" | null;
-  actors: Omit<Actor, "gear" | "contributions">[];
+  actors: Omit<Actor, "gear" | "contributions" | "ownedWeapons" | "storedWater">[];
   shots: Shot[];
   beams: Beam[];
   zones: Zone[];
