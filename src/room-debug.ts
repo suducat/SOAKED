@@ -7,7 +7,7 @@ let last = 0;
 let previous: RoomSync["metrics"] | undefined;
 let previousSync: RoomSync | undefined;
 
-export function roomDebug(now: number, sync?: RoomSync, link?: RoomLink) {
+export function roomDebug(now: number, sync?: RoomSync, link?: RoomLink, compact = false) {
   if (!sync || !link) {
     panel?.remove();
     panel = undefined;
@@ -25,6 +25,15 @@ export function roomDebug(now: number, sync?: RoomSync, link?: RoomLink) {
     panel = document.createElement("pre");
     panel.className = "room-debug";
     document.body.append(panel);
+  }
+  if (compact) {
+    const rtt = link.diagnostics().map(p => p.rtt).filter((n): n is number => n !== undefined);
+    const ping = rtt.length ? Math.max(...rtt) + " ms" : "—";
+    panel.classList.add("room-debug-compact");
+    panel.textContent = `Ping ${ping} · ${rate("frames")} FPS · 快照 ${rate(sync.host ? "encoded" : "decoded")} ${sync.host ? "发" : "收"}/s · 位置修正 ${data.resets}`;
+    previousSync = sync;
+    previous = { ...data };
+    return;
   }
   const paths = link.diagnostics().map(p =>
     `${p.nickname} | ${p.path} | ICE ${p.ice ? p.ice.type + " → " + p.ice.remote + "/" + p.ice.protocol : "—"} | RTT ${p.rtt ?? "—"} ms | 抖动 ${p.jitter.toFixed(1)} ms | 队列 ${p.buffered ?? "—"} B`);

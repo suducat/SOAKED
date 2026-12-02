@@ -1,6 +1,7 @@
 import { MAX_ROOM_MESSAGE, RECONNECT_MS, type Lobby, type RoomMessage, type Signal } from "./room-protocol.ts";
 
-const endpoint = import.meta.env.VITE_DUEL_URL as string | undefined;
+export const lanRoom = import.meta.env.MODE === "lan";
+const endpoint = lanRoom ? "/" : import.meta.env.VITE_DUEL_URL as string | undefined;
 export const roomAvailable = !!endpoint && import.meta.env.MODE !== "offline";
 const REALTIME_LIMIT = 8_000;
 type SendResult = "direct" | "relay" | "dropped" | "unavailable";
@@ -188,8 +189,8 @@ export class RoomLink {
     const peers = this.lobby.members.filter(p => p.id !== this.id && p.connected && (this.host || p.id === this.lobby!.host));
     const rtts = peers.map(p => this.direct(p.id) ? this.peers.get(p.id)?.ping ?? this.ping : this.routeRtt.get(p.id)?.rtt ?? this.ping).filter((p): p is number => p !== undefined);
     const rtt = rtts.length ? Math.max(...rtts) : this.ping;
-    const paths = new Set(peers.map(p => this.direct(p.id) ? this.path(this.peers.get(p.id)) : "CLOUD RELAY"));
-    const path = [...paths].join(" / ") || "CLOUD RELAY";
+    const paths = new Set(peers.map(p => this.direct(p.id) ? this.path(this.peers.get(p.id)) : lanRoom ? "LAN WS" : "CLOUD RELAY"));
+    const path = [...paths].join(" / ") || (lanRoom ? "LAN WS" : "CLOUD RELAY");
     const jitter = Math.max(this.jitter, ...peers.map(p => this.routeRtt.get(p.id)?.jitter ?? 0));
     return `${path} · Ping ${rtt === undefined ? "…" : rtt + " ms"}${(rtt ?? 0) > 200 || jitter > 65 ? " · 网络不稳定" : ""}`;
   }
@@ -209,7 +210,7 @@ export class RoomLink {
   }
 
   private newPeer(id: string, initiate: boolean) {
-    if (typeof RTCPeerConnection === "undefined" || protocol.has("relay")) return;
+    if (lanRoom || typeof RTCPeerConnection === "undefined" || protocol.has("relay")) return;
     const rtc = new RTCPeerConnection({ iceServers: [{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] }] });
     const peer: Peer = { rtc, pending: [], signals: Promise.resolve(), lastPong: -Infinity };
     this.peers.set(id, peer);

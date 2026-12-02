@@ -12,3 +12,9 @@
   font: 11px/1.45 monospace;
   pointer-events: none;
 }
+.room-debug-compact {
+  inset: auto auto .55rem .55rem;
+  padding: .3rem .55rem;
+  border-radius: .35rem;
+  font-size: 12px;
+}

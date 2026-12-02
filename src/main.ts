@@ -31,7 +31,7 @@ import { Thumbstick } from "./touch.ts";
 import type { View } from "./view.ts";
 import { Sound } from "./audio.ts";
 import { parseRoomCode } from "./duel-protocol.ts";
-import { RoomLink, roomAvailable } from "./room-link.ts";
+import { RoomLink, roomAvailable, lanRoom } from "./room-link.ts";
 import { escapeText, nicknameValue, type RoomMessage } from "./room-protocol.ts";
 import { RoomSync } from "./room-sync.ts";
 import { roomScene } from "./room-ui.ts";
@@ -147,7 +147,8 @@ try {
 } catch { /* storage is optional */ }
 let duelLink: RoomLink | undefined;
 let duelSync: RoomSync | undefined;
-const debugRoom = new URLSearchParams(location.search).has("netdebug");
+const verboseRoom = new URLSearchParams(location.search).has("netdebug");
+const debugRoom = lanRoom || verboseRoom;
 let duelNotice = "";
 let duelTimer = 0;
 let duelCode = "";
@@ -1849,7 +1850,7 @@ const tick = (now: number) => {
     mode === "loading";
   if (debugRoom && duelSync) {
     duelSync.recordFrame(realElapsed);
-    roomDebug(now, duelSync, duelLink);
+    roomDebug(now, duelSync, duelLink, lanRoom && !verboseRoom);
   }
   const poses = duelSync?.renderPoses(now);
   const blend = playingDuel ? duelSync!.blend(performance.now()) : acc / FIXED_STEP;
