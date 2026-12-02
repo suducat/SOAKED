@@ -1,0 +1,10 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "soaked-duel",
+  "main": "worker/duel.ts",
+  "compatibility_date": "2026-04-07",
+  "durable_objects": {
+    "bindings": [{ "name": "DUEL_ROOMS", "class_name": "DuelRoom" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DuelRoom"] }]
+}

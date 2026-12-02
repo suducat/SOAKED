@@ -66,15 +66,16 @@ const buildLinks = () =>
     ),
   );
 
-export function routeStep(from: Point, goal: Point) {
-  if (clear(from, goal)) return goal;
+export function routeStep(from: Point, goal: Point, failed: readonly Point[] = []): Point | undefined {
+  const avoid = (p: Point) => failed.some((previous) => dist(previous, p) < 0.8);
+  if (!avoid(goal) && clear(from, goal)) return goal;
   const graph = (links ??= buildLinks());
-  const costs = corners.map((p) => (clear(from, p) ? dist(from, p) : Infinity));
+  const costs = corners.map((p) => (!avoid(p) && dist(from, p) > 0.55 && clear(from, p) ? dist(from, p) : Infinity));
   const first = corners.map((_, i) => i);
   const goalCost = corners.map((p) => dist(p, goal));
   const closed = new Uint8Array(corners.length);
-  let fallback = goal;
-  let best = Infinity;
+  let fallback: Point | undefined;
+  let best = dist(from, goal) - 0.7;
   for (let step = 0; step < corners.length; step++) {
     let next = -1;
     let minimum = Infinity;

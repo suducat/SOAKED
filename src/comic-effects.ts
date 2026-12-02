@@ -1,7 +1,7 @@
 import * as T from "three";
 import { arenaTexture } from "./arena-textures.ts";
 import { stickerMaterial } from "./sticker-ink.ts";
-import { CREW, RULES, type CrewId } from "./config.ts";
+import { CREW, WEAPONS, RULES, type CrewId } from "./config.ts";
 import { WaterFlipbook } from "./water-flipbook.ts";
 import type { Actor, Event } from "./game.ts";
 
@@ -223,21 +223,22 @@ export class ComicEffects {
       const front = Math.cos(direction);
       const side = Math.sin(direction);
       const facing = front < 0 ? -1 : 1;
+      const reach = WEAPONS.bucket.reach;
       this.water.add(
         "bucket",
-        (outlet?.x ?? x) + front * 1.85,
+        (outlet?.x ?? x) + front * reach * 0.29,
         outlet?.y ?? 1.55,
-        (outlet?.z ?? z) + side * 1.85,
-        4.9,
+        (outlet?.z ?? z) + side * reach * 0.29,
+        reach * 0.85,
         0.69,
         -side * facing * 0.33,
         facing * 1.19,
       );
       this.water.add(
         "ripples",
-        x + front * 2.8,
+        x + front * reach * 0.46,
         0.21,
-        z + side * 2.8,
+        z + side * reach * 0.46,
         3.8,
         0.6,
         -direction,
