@@ -246,7 +246,7 @@ test("雪球按实际位移充能；风暴有位移、限制爆发，在商店�
   run(m, 4);
   assert.ok(m.zones.includes(storm));
   assert.ok(b.skill.frost > 0);
-  run(m, 1.5);
+  run(m, storm.until - m.time + 0.05);
   assert.ok(!m.zones.includes(storm));
   assert.equal(b.skill.frost, 0);
 });

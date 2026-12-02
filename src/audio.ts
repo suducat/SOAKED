@@ -189,11 +189,12 @@ export class Sound {
       0.035,
     );
   }
-  event(e: Event, listener?: Point, crew?: CrewId) {
+  event(e: Event, listener?: Point & { id?: number }, crew?: CrewId) {
     const ctx = this.ctx;
     if (!ctx || !this.level) return;
     const now = ctx.currentTime;
-    const local = e.owner === 0 || e.target === 0;
+    const localId = listener?.id ?? 0;
+    const local = e.owner === localId || e.target === localId;
     let v = 1;
     if (!local && e.kind !== "finish") {
       if (
@@ -262,7 +263,7 @@ export class Sound {
         break;
       case "beam":
       case "shot":
-        if (e.owner === 0) this.charge(0);
+        if (e.owner === localId) this.charge(0);
         if (e.weapon === "electric" || e.weapon === "hose") {
           this.spray("wash", 0.18, v * 0.57, 3900, 1500, 0, 0.012);
           this.spray("mist", 0.11, v * 0.17, 4100, 2300);
@@ -287,7 +288,7 @@ export class Sound {
         this.spray("bubbles", 0.31, v * 0.61, 4100, 750, 0.085);
         break;
       case "hit":
-        if (e.owner === 0) {
+        if (e.owner === localId) {
           this.streak =
             now - this.lastHit < 0.78 ? Math.min(5, this.streak + 1) : 0;
           this.lastHit = now;

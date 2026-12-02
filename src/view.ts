@@ -7,7 +7,7 @@ import { ComicEffects } from "./comic-effects.ts";
 import * as T from "three";
 import { Effects } from "./effects.ts";
 import { balloonHeight, type Match, shallow, shadowed } from "./game.ts";
-import { CREW, HOSES, POOLS, RULES as R, TANKS, TEAMS } from "./config.ts";
+import { CREW, HOSES, POOLS, RULES as R, TANKS, TEAMS, WEAPONS } from "./config.ts";
 import type { Point } from "./config.ts";
 import type { Actor, Event } from "./game.ts";
 import { ball, box, makeArena, mesh, ring, sphereGeo } from "./models.ts";
@@ -535,9 +535,10 @@ export class View {
     this.distance = 28;
   }
   replacePlayer(match: Match) {
-    this.avatars[0].dispose();
-    this.scene.remove(this.avatars[0].root);
-    this.avatars[0] = this.makeAvatar(match.player);
+    const id = match.player.id;
+    this.avatars[id].dispose();
+    this.scene.remove(this.avatars[id].root);
+    this.avatars[id] = this.makeAvatar(match.player);
     this.needsRender = true;
   }
   leaveMatch() {
@@ -663,7 +664,7 @@ export class View {
   }
   event(e: Event, match: Match) {
     const a = e.owner === undefined ? undefined : this.avatars[e.owner];
-    if (e.owner === 0) {
+    if (e.owner === match.player.id) {
       if (e.kind === "shot" || e.kind === "beam" || e.kind === "bucket") {
         const force =
           e.weapon === "electric" || e.weapon === "hose"
@@ -702,7 +703,7 @@ export class View {
     if (discharge) this.nozzles.push(e);
     else if (this.effects > 0) this.comicFx.event(e, actor);
     if (
-      e.owner === 0 &&
+      e.owner === match.player.id &&
       ["momentum", "skill-rush", "skill-pulse", "goal", "fill-end"].includes(
         e.kind,
       )
@@ -727,29 +728,29 @@ export class View {
       this.splash(e.x, e.z, 0.5, 18, CREW[actor.crew].color, 3.6, e.angle);
     if (e.kind === "steam-heal" && e.value) {
       this.splash(e.x, e.z, 1.45, 12, 0xfff0d4, 2.8);
-      if (e.owner === 0 || e.target === 0)
+      if (e.owner === match.player.id || e.target === match.player.id)
         this.pop("−" + Math.round(e.value) + " 湿透", e, "#d8ffd0");
     }
     if (e.kind === "shield-break")
       this.splash(e.x, e.z, 0.95, 18, 0xc4b3ff, 4.3);
     if (e.kind === "finn-water") this.splash(e.x, e.z, 0.35, 22, 0xa2eeff, 5);
-    if (e.kind === "momentum" && e.owner === 0)
+    if (e.kind === "momentum" && e.owner === match.player.id)
       this.shake = Math.max(this.shake, 0.82);
     switch (e.kind) {
       case "beam":
         this.splash(e.x, e.z, 1.06, 9, 0xa6dad7, 4);
 
-        if (e.owner === 0) this.shake = Math.max(this.shake, 0.15);
+        if (e.owner === match.player.id) this.shake = Math.max(this.shake, 0.15);
         break;
       case "shot":
         if (!a?.comic || e.weapon === "hose")
           this.splash(e.x, e.z, 1.13, 3, 0x9bf4ff, 2.9);
-        if (e.owner === 0 && e.weapon === "charge")
+        if (e.owner === match.player.id && e.weapon === "charge")
           this.shake = Math.max(this.shake, 0.11);
         break;
       case "goal":
         this.splash(e.x, e.z, 2.4, 17, 0x71eaff, 5.2);
-        if (e.owner === 0)
+        if (e.owner === match.player.id)
           this.pop("+" + Math.round(e.value || 0), e, "#eaff79");
         break;
       case "hit":
@@ -764,14 +765,14 @@ export class View {
           4.4,
           actor ? Math.atan2(e.z - actor.z, e.x - actor.x) : undefined,
         );
-        if (e.target === 0)
+        if (e.target === match.player.id)
           this.shake = Math.max(
             this.shake,
             Math.min(1.38, 0.64 + (e.value ?? 0) * 0.012),
           );
         break;
       case "stun":
-        if (e.target === 0) this.shake = Math.max(this.shake, 1.22);
+        if (e.target === match.player.id) this.shake = Math.max(this.shake, 1.22);
         break;
       case "step":
         if (actor) {
@@ -792,10 +793,10 @@ export class View {
         break;
       case "burst":
         this.splash(e.x, e.z, 0.45, 52, 0x8af5ff, 9.5);
-        if (e.owner === 0) this.shake = Math.max(this.shake, 0.13);
+        if (e.owner === match.player.id) this.shake = Math.max(this.shake, 0.13);
         break;
       case "bucket":
-        this.splash(e.x, e.z, 0.75, 22, 0xb2faff, 7, e.angle);
+        this.splash(e.x, e.z, 0.75, 22, 0xb2faff, WEAPONS.bucket.reach, e.angle);
         break;
       case "flag":
         this.splash(e.x, e.z, 0.9, 48, 0xe8fdff, 8.2);
@@ -927,7 +928,7 @@ export class View {
         match && a.team !== match.player.team && shadowed(a, match.time);
       const visible =
         !hidden &&
-        (i === 0 || this.viewFrustum.intersectsSphere(this.actorBounds));
+        (i === p?.id || this.viewFrustum.intersectsSphere(this.actorBounds));
       v.root.visible = visible;
       if (!visible) continue;
       const speed = Math.hypot(a.vx, a.vz);
@@ -950,13 +951,13 @@ export class View {
         this.camera,
         !!match?.surge,
         !this.speedLines || (this.constrained && i !== 0),
-        i === 0 && cursor
+        i === p?.id && cursor
           ? this.weaponAim.set(cursor.x, 1.06, cursor.z)
           : undefined,
         match && match.countdown > 0
           ? R.matchCountdown - match.countdown
           : undefined,
-        i === 0 ? trigger : undefined,
+        i === p?.id ? trigger : undefined,
         this.beamOwners.has(a.id),
       );
       if (visible && !paused && !a.out && this.effects > 0) {
@@ -1174,13 +1175,13 @@ export class View {
       this.actionBar.style.top = (1 - this.point.y) * 50 + "%";
       this.actionBar.style.setProperty("--level", String(level));
     }
-    const flying = match?.balloons.find((b) => b.owner === 0);
+    const flying = match?.balloons.find((b) => b.owner === match.player.id);
     if (preview && p) this.feedback.preview(p, preview);
     else if (flying) this.feedback.preview(flying.from, flying.to, true);
     else this.feedback.preview(null);
     for (let i = 0; i < 2; i++) {
       const fill = match
-        ? clamp(match.scores[i === 0 ? 1 : 0] / R.target, 0, 1)
+        ? match.duel ? 0 : clamp(match.scores[i === 0 ? 1 : 0] / R.target, 0, 1)
         : 0.13;
       if (!paused)
         this.tanks[i].scale.y = T.MathUtils.lerp(
@@ -1226,7 +1227,7 @@ export class View {
     if (import.meta.env.DEV && this.debugOutlet) {
       const hose = match && match.player.hose >= 0 ? HOSES[match.player.hose] : undefined;
       const anchor = hose ? this.debugOutlet.position.set(hose.x + .12, 1.29, hose.z) :
-        this.avatars[0]?.comic?.nozzle(this.debugOutlet.position);
+        this.avatars[p?.id ?? 0]?.comic?.nozzle(this.debugOutlet.position);
       this.debugOutlet.visible = Boolean(this.debugOutlet.userData.enabled && anchor);
     }
     this.feedback.render(paused ? 0 : dt, match, blend, this.activeNozzles, this.shotOutlets);

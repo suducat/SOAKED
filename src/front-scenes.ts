@@ -18,7 +18,7 @@ const selectionArt = new Map<CrewId, { image: HTMLImageElement; ready: Promise<v
 const artwork = (id: "lobby" | CrewId) =>
   `<img class="front-art" data-scene="${id}" src="${sceneArt(id)}" alt="" width="1672" height="941" draggable="false">`;
 
-export function lobbyScene() {
+export function lobbyScene(online = true) {
   return `<section class="front-screen front-lobby">
     <div class="front-artwork" aria-hidden="true">${artwork("lobby")}</div>
     <main class="front-navigation">
@@ -26,6 +26,7 @@ export function lobbyScene() {
       <p class="front-subtitle">水花小队 <span aria-hidden="true">/</span> 水箱大战</p>
       <nav aria-label="游戏菜单">
         <button type="button" class="front-launch" data-action="start"><i aria-hidden="true">▶</i> 开始比赛</button>
+        ${online ? `<button type="button" class="front-link" data-action="duel"><i aria-hidden="true">↔</i> 好友单挑</button>` : ""}
         <button type="button" class="front-link" data-action="training"><i aria-hidden="true">✦</i> 训练场</button>
         <button type="button" class="front-link" data-action="guide"><i aria-hidden="true">▤</i> 装备图鉴</button>
         <button type="button" class="front-link" data-action="settings"><i aria-hidden="true">⚙</i> 设置</button>

@@ -2,3 +2,4 @@ node_modules/
 dist/
 .offline-dist/
 *.local
+.wrangler/

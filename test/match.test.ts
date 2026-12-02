@@ -860,16 +860,19 @@ test("敌营的补给池不出水，己方补给池和公共水域可用", () =>
   assert.ok(m.source(a));
 });
 
-test("人机留守本方水箱，避免向对手出生区选导航目标", () => {
+test("有入侵者时适量留守水箱，威胁解除后重新进攻", () => {
   const m = new Match(false, () => 0.5, false, "steam");
-  const [guard, opposingGuard] = [m.actors[1], m.actors[4]];
-  Object.assign(m.player, BASES[0]);
-  run(m, 2);
-  for (const a of [guard, opposingGuard]) {
-    assert.ok(Math.hypot(a.aiTarget.x - TANKS[a.team].x, a.aiTarget.z) <= 10.5);
-  }
-  for (const a of m.actors.slice(1)) {
-    const base = BASES[a.team === 0 ? 1 : 0];
-    assert.ok(Math.hypot(a.aiTarget.x - base.x, a.aiTarget.z - base.z) > 6);
-  }
+  for (const a of m.actors.slice(4)) a.out = 20;
+  run(m, 1);
+  const nearTank = (a: typeof m.player) =>
+    Math.hypot(a.aiTarget.x - TANKS[a.team].x, a.aiTarget.z) < 13;
+  assert.ok(m.actors.slice(1, 4).every((a) => !nearTank(a)));
+
+  Object.assign(m.actors[4], { x: -16, z: 3.4, out: 0, protectedUntil: 0 });
+  run(m, 0.7);
+  const defenders = m.actors.slice(1, 4).filter(nearTank);
+  assert.equal(defenders.length, 1);
+  m.actors[4].out = 20;
+  run(m, 1);
+  assert.ok(m.actors.slice(1, 4).filter(nearTank).length < defenders.length);
 });

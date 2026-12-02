@@ -2337,3 +2337,17 @@ body[data-mode="play"] #frost-edge {
     animation: none;
   }
 }
+
+.duel-hud .scoreboard .meter {
+  visibility: hidden;
+}
+
+#duel-hud-status:not(:empty) {
+  display: block;
+  font-size: 0.66rem;
+}
+
+#duel-code {
+  width: 8ch;
+  font-variant-numeric: tabular-nums;
+}

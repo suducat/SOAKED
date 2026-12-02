@@ -143,6 +143,8 @@ export interface Beam extends Point {
   reach: number;
   power: number;
   next: number;
+  tankPower: number;
+  tankReach: number;
 }
 export interface Zone extends Point {
   id: number;
@@ -199,6 +201,8 @@ export const neutral: Input = {
   interact: false,
   gadget: false,
 };
+type BotPlan = { at: number; dest: Point; target: number; mode: "fill" | "retreat" | "fight" };
+type BotNav = { blocked: number; failed: Point[]; resetAt: number };
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z);
 const clamp = (n: number, a: number, b: number) => Math.max(a, Math.min(b, n));
 const other = (t: Team): Team => (t === 0 ? 1 : 0);
@@ -378,7 +382,33 @@ export const spreadAngle = (
 };
 type Impact = { at: number; target?: Actor; tank: boolean };
 
+export type Loadout = { crew: CrewId; weapon: Weapon };
+export const DUEL_SECONDS = 120;
+
 export class Match {
+  private duelPlayer?: Team;
+  get duel() { return this.duelPlayer !== undefined; }
+
+  static createDuel(loadouts: readonly [Loadout, Loadout], local: Team) {
+    const match = new Match(true);
+    match.duelPlayer = local;
+    match.remaining = DUEL_SECONDS;
+    match.actors = loadouts.map(({ crew, weapon }, team) => {
+      const actor = makeActor(team, team as Team, 0);
+      actor.name = team === local ? "你" : "好友";
+      actor.crew = crew;
+      actor.weapon = weapon;
+      actor.clips = Array(WEAPONS[weapon].clips).fill(WEAPONS[weapon].capacity);
+      actor.uses = actor.coins = 0;
+      if (crew === "overclock") actor.clockwork = newClockwork();
+      return actor;
+    });
+    return match;
+  }
+
+  private human(a: Actor) {
+    return this.duel || a.id === this.player.id;
+  }
   time = 0;
   remaining: number = R.roundTime;
   round = 1;
@@ -395,7 +425,8 @@ export class Match {
   winner: Team | "draw" | null = null;
   cashTick = 0;
   sequence = 0;
-  readonly training: boolean;
+  private readonly practice: boolean;
+  get training() { return this.practice && !this.duel; }
   readonly shop: Shop;
   readonly timedShop: boolean;
   constructor(
@@ -407,7 +438,7 @@ export class Match {
   ) {
     this.timedShop = timedShop;
     this.shop = new Shop(random);
-    this.training = training;
+    this.practice = training;
     this.random = random;
     this.actors = [makeActor(0, 0, 0)];
     if (training) {
@@ -435,7 +466,7 @@ export class Match {
   }
   private random: () => number;
   get player() {
-    return this.actors[0];
+    return this.actors[this.duelPlayer ?? 0];
   }
   selectCrew(id: CrewId) {
     if (!this.training) return;
@@ -597,7 +628,8 @@ export class Match {
         this.emit("stun", o, a.id, undefined, o.id);
       }
     } else if (a.crew === "finn") {
-      const c = CREW.finn;
+      const c = CREW.finn, w = WEAPONS[a.weapon];
+      a.clips[a.clip] = Math.min(w.capacity, a.clips[a.clip] + Math.max(w.capacity * 0.3, w.costWater));
       for (const o of enemies) {
         const d = distance(a, o);
         if (
@@ -657,7 +689,7 @@ export class Match {
     this.emit("steam-heal", target, caster.id, heal, target.id);
   }
   openShop() {
-    if (this.shop.phase !== "play" || this.winner !== null) return;
+    if (this.duel || this.shop.phase !== "play" || this.winner !== null) return;
     for (const a of this.actors) this.clearTimeNode(a);
     this.shop.open(this.player);
     if (this.training) return;
@@ -683,10 +715,10 @@ export class Match {
     this.shop.replace(index, this.player);
     return true;
   }
-  private wetStepAt = 0;
+  private wetStepAt: number[] = [];
   private savedManual: number[] | undefined;
   buy(a: Actor, type: Offer["type"], id: string): boolean {
-    if (this.winner !== null || (this.timedShop && this.shop.phase !== "buy"))
+    if (this.duel || this.winner !== null || (this.timedShop && this.shop.phase !== "buy"))
       return false;
     if (type === "weapon") {
       const item = Object.hasOwn(WEAPONS, id)
@@ -694,10 +726,10 @@ export class Match {
         : undefined;
       if (!item || id === a.weapon || a.coins < item.cost) return false;
       a.coins -= item.cost;
-      if (a.id === 0 && a.weapon === "manual") this.savedManual = a.clips;
+      if (a.id === this.player.id && a.weapon === "manual") this.savedManual = a.clips;
       a.weapon = id as Weapon;
       a.clips =
-        a.id === 0 && id === "manual" && this.savedManual
+        this.human(a) && id === "manual" && this.savedManual
           ? this.savedManual
           : Array(item.clips).fill(item.capacity);
       a.fill = false;
@@ -724,7 +756,7 @@ export class Match {
       a.gadget = id as Gadget;
       a.uses = item.uses;
     } else return false;
-    if (a.id === 0) this.emit("purchase", a, a.id);
+    if (a.id === this.player.id) this.emit("purchase", a, a.id);
     return true;
   }
   source(a: Actor) {
@@ -742,7 +774,7 @@ export class Match {
     return source.type !== "base" || source.team === a.team;
   }
   nearbyHose(a: Actor) {
-    return HOSES.findIndex((h) => distance(a, h) < R.hoseRadius);
+    return this.duel ? -1 : HOSES.findIndex((h) => distance(a, h) < R.hoseRadius);
   }
   emit(
     kind: string,
@@ -764,7 +796,7 @@ export class Match {
       weapon,
     });
   }
-  step(dt: number, input: Input) {
+  step(dt: number, input: Input, remote: Input = neutral) {
     this.events.length = 0;
     if (this.winner !== null || this.shop.phase !== "play") return;
     if (this.countdown > 0) {
@@ -776,13 +808,13 @@ export class Match {
       dt = Math.min(dt, this.remaining);
       this.remaining = Math.max(0, this.remaining - dt);
       if (this.remaining < 1e-8) this.remaining = 0;
-      if (!this.surge && this.remaining <= R.surgeTime + 1e-8) {
+      if (!this.duel && !this.surge && this.remaining <= R.surgeTime + 1e-8) {
         this.surge = true;
         this.emit("surge", this.player);
       }
     }
     this.time += dt;
-    if (this.time - this.cashTick >= R.incomeEvery) {
+    if (!this.duel && this.time - this.cashTick >= R.incomeEvery) {
       this.cashTick += R.incomeEvery;
       for (const a of this.actors)
         a.coins +=
@@ -808,7 +840,7 @@ export class Match {
     }
     for (const a of this.actors) {
       if (
-        a.id === 0 &&
+        this.human(a) &&
         a.crew &&
         a.skill.ready > this.time - dt &&
         a.skill.ready <= this.time
@@ -834,8 +866,12 @@ export class Match {
         if (!a.out) this.reenter(a);
         continue;
       }
-      if (a.id === 0) this.updateActor(a, dt, input);
-      else if (!this.training) this.updateActor(a, dt, this.bot(a));
+      if (this.human(a)) this.updateActor(a, dt, a.id === this.player.id ? input : remote);
+      else if (!this.training) {
+        const i = this.bot(a);
+        this.updateActor(a, dt, i);
+        this.trackBotMovement(a, i, dt);
+      }
       else this.updateActor(a, dt, { ...neutral, aim: this.player });
     }
     for (let i = this.beams.length - 1; i >= 0; i--) {
@@ -912,7 +948,7 @@ export class Match {
       }
     }
     if (!this.training && this.remaining === 0) {
-      if (this.round === R.rounds) {
+      if (this.duel || this.round === R.rounds) {
         const [a, b] = this.scores.map((score) => Math.round(score * 1000));
         this.finish(a === b ? "draw" : a > b ? 0 : 1);
       } else {
@@ -927,7 +963,7 @@ export class Match {
     this.winner = winner;
     this.emit(
       "finish",
-      winner === "draw" ? this.player : TANKS[other(winner)],
+      winner === "draw" ? this.player : this.duel ? this.actors[winner] : TANKS[other(winner)],
       undefined,
       undefined,
       undefined,
@@ -935,10 +971,13 @@ export class Match {
     );
   }
   private reenter(a: Actor) {
+    this.botPlans.delete(a.id);
+    this.botNav.delete(a.id);
+    a.navAt = 0;
     const preservedReady = a.skill.ready;
     const waterReady = a.skill.waterReady;
     const p =
-      this.training && a.id !== 0 ? { x: 0, z: 3.2 } : spawn(a.team, a.id % 4);
+      this.training && a.id !== 0 ? { x: 0, z: 3.2 } : spawn(a.team, this.duel ? 0 : a.id % 4);
     Object.assign(a, p, {
       out: 0,
       vx: 0,
@@ -1187,7 +1226,7 @@ export class Match {
         const replacing = !this.surge && (reloadIntent || low) && this.reloadChoice(a, !i.reload);
         if (!replacing && usable && a.weapon === "charge" && finishingCharge && a.charge >= R.chargeMin) weaponAction = "shoot";
         else if (!replacing && usable && a.weapon === "charge" && i.fire && !finishingCharge && !a.shot && a.charge < R.chargeMax) weaponAction = "charge";
-        else if (!replacing && usable && a.weapon !== "charge" && !a.shot && (i.press || (i.fire && (a.id === 0 || a.weapon === "electric")))) weaponAction = "shoot";
+        else if (!replacing && usable && a.weapon !== "charge" && !a.shot && (i.press || (i.fire && (this.human(a) || a.weapon === "electric")))) weaponAction = "shoot";
       }
       if (weaponAction || !refillCandidate) this.chooseTimeAction(a, weaponAction, startSlide, dt);
     }
@@ -1329,14 +1368,14 @@ export class Match {
     }
 
     if (
-      a.id === 0 &&
+      this.human(a) &&
       pool &&
       moving &&
       !a.slide &&
       Math.hypot(a.vx, a.vz) > 2.4 &&
-      this.time >= this.wetStepAt
+      this.time >= (this.wetStepAt[a.id] ?? 0)
     ) {
-      this.wetStepAt = this.time + (speed > R.baseSpeed ? 0.18 : 0.24);
+      this.wetStepAt[a.id] = this.time + (speed > R.baseSpeed ? 0.18 : 0.24);
       this.emit("step", a, a.id);
     }
     if (dryAt(a)) a.wet = Math.max(0, a.wet - R.dryRate * dt);
@@ -1410,7 +1449,7 @@ export class Match {
       }
     } else if (
       a.shot === 0 &&
-      (i.press || (i.fire && (a.id === 0 || a.weapon === "electric")))
+      (i.press || (i.fire && (this.human(a) || a.weapon === "electric")))
     )
       this.fire(a, 1);
   }
@@ -1555,6 +1594,11 @@ export class Match {
       next: this.time,
       reach:
         R.chargeReachMin + (WEAPONS.charge.reach - R.chargeReachMin) * fraction,
+      // Preserve old total tank output and falloff over the previous reach.
+      tankPower: (0.30 + (0.63 - 0.30) * fraction) *
+        ((1 + Math.floor((0.38 + (1.24 - 0.38) * fraction) / R.chargeBeamTick)) /
+          (1 + Math.floor((duration + 1e-6) / R.chargeBeamTick))),
+      tankReach: 6 + (15 - 6) * fraction,
       power:
         R.chargeBeamPowerMin +
         (R.chargeBeamPowerMax - R.chargeBeamPowerMin) * fraction,
@@ -1593,7 +1637,9 @@ export class Match {
       );
       const intensity = beam.power * falloff;
       if (hit?.target) this.hit(hit.target, a, WEAPONS.charge.wet * intensity);
-      else if (hit?.tank) this.goal(a, WEAPONS.charge.score * intensity * 0.65);
+      else if (hit?.tank && length * hit.at <= beam.tankReach)
+        this.goal(a, WEAPONS.charge.score * beam.tankPower *
+          shotFalloff(length * hit.at / beam.tankReach, "charge") * 0.65);
       if (hit) this.emit("beam-contact", beam.to, a.id);
     }
   }
@@ -1820,7 +1866,15 @@ export class Match {
       b.skill.ready = skillReady;
     }
     a.stats.tags++;
-    a.coins += R.resetCoins;
+    if (this.duel) this.scores[a.team]++;
+    else {
+      if (!this.training) {
+        const loss = Math.min(4, Math.floor(b.coins * 0.04));
+        b.coins -= loss;
+        a.coins += loss;
+      }
+      a.coins += R.resetCoins;
+    }
     for (const [id, t] of b.contributions)
       if (id !== a.id && this.time - t < R.assistWindow) {
         this.actors[id].stats.assists++;
@@ -1833,6 +1887,7 @@ export class Match {
     }
   }
   private goal(a: Actor, value: number) {
+    if (this.duel) return;
     if (this.surge) value *= R.surgeTankFactor;
     this.scores[a.team] += value;
     a.stats.goal += value;
@@ -1895,193 +1950,222 @@ export class Match {
       this.emit(a.gadget, a.gadget === "soap" ? a : to, a.id);
     }
   }
-  private bot(a: Actor): Input {
-    const i = { ...neutral, aim: a.aiTarget };
+  private botPlans = new Map<number, BotPlan>();
+  private botNav = new Map<number, BotNav>();
+  private defense = [new Set<number>(), new Set<number>()];
+  private defenseAt = [-1, -1];
+
+  private trackBotMovement(a: Actor, input: Input, dt: number) {
+    let nav = this.botNav.get(a.id);
+    if (!nav) {
+      nav = { blocked: 0, failed: [], resetAt: 0 };
+      this.botNav.set(a.id, nav);
+    }
+    const intendsToMove = Math.hypot(input.x, input.z) >= 0.25;
+    const interrupted = a.out || a.fill || a.slide || a.hose >= 0 ||
+      a.skill.frost > 0 || a.skill.stun > this.time;
+    const progress = distance(a, a.previous);
+    nav.blocked = intendsToMove && !interrupted && progress < 0.6 * dt ? nav.blocked + dt : 0;
+    if (nav.blocked >= 0.6) {
+      nav.failed = [...nav.failed.slice(-1), { ...a.navPoint }];
+      nav.resetAt = this.time + 3;
+      nav.blocked = 0;
+      a.navAt = this.time;
+    }
+  }
+
+  private botVisible(a: Actor, enemy: Actor) {
+    return enemy.team !== a.team && !enemy.out && enemy.protectedUntil <= this.time &&
+      !shadowed(enemy, this.time);
+  }
+
+  private clearLane(from: Point, to: Point, padding: number) {
+    return !OBSTACLES.some((o) => contact(from.x, from.z, to.x, to.z, o, o.r + padding) < 1) &&
+      !WALLS.some((wall) => wallContact(from, to.x, to.z, wall, padding) < 1);
+  }
+
+  private botDefends(a: Actor) {
+    if (this.time >= this.defenseAt[a.team]) {
+      const home = TANKS[a.team];
+      const threats = this.actors.filter((enemy) =>
+        this.botVisible(a, enemy) && distance(enemy, home) < 13 &&
+        (this.clearLane(enemy, home, 0.2) || distance(enemy, home) < 7));
+      const candidates = this.actors.filter((ally) =>
+        ally.team === a.team && !this.human(ally) && !ally.out &&
+        ally.wet < R.botWetRetreatAt && total(ally) >= WEAPONS[ally.weapon].costWater);
+      candidates.sort((left, right) => distance(left, home) - distance(right, home));
+      this.defense[a.team] = new Set(candidates.slice(0, Math.min(2, threats.length)).map((ally) => ally.id));
+      this.defenseAt[a.team] = this.time + 0.58;
+    }
+    return this.defense[a.team].has(a.id);
+  }
+
+  private botPlan(a: Actor): BotPlan {
+    const at = this.time + 0.23 + a.id * 0.019;
+    const home = TANKS[a.team], tank = TANKS[other(a.team)];
     const w = WEAPONS[a.weapon];
-    if (a.clips[a.clip] < w.costWater && Math.max(...a.clips) >= w.costWater)
+    const allies = this.actors.filter((ally) => ally.team === a.team && !this.human(ally));
+    const lane = allies.indexOf(a);
+    const enemies = this.actors.filter((enemy) => this.botVisible(a, enemy));
+    const nearest = (points: readonly Point[]) =>
+      points.reduce((best, p) => distance(a, p) < distance(a, best) ? p : best);
+    if ((a.wet > R.botWetRetreatAt && this.time - a.lastHit < 6) ||
+      (this.botPlans.get(a.id)?.mode === "retreat" && a.wet > 40)) {
+      const dest = nearest(DRY_ZONES.filter((p) => Math.sign(p.x) === Math.sign(home.x)));
+      return { at, dest, target: -2, mode: "retreat" };
+    }
+    const water = total(a);
+    const danger = enemies.some((enemy) => distance(a, enemy) < 6.5 && this.clearLane(a, enemy, 0.2));
+    if (!this.surge && (water < w.costWater * 2.25 || (a.fill && !danger) ||
+      (this.source(a) && water < capacity(a) * 0.65 && !danger))) {
+      const safe = SOURCES.filter((p) => this.sourceAllowed(a, p) &&
+        distance(p, BASES[other(a.team)]) > 8 &&
+        !enemies.some((enemy) => distance(enemy, p) < 5));
+      return { at, dest: nearest([BASES[a.team], ...safe]), target: -2, mode: "fill" };
+    }
+    const defend = this.botDefends(a);
+    const candidates = enemies.filter((enemy) =>
+      (!defend || distance(enemy, home) < 14) &&
+      (defend || distance(enemy, BASES[other(a.team)]) > 5.5) &&
+      distance(a, enemy) < Math.min(R.botEngageRange, w.reach * 0.94) &&
+      this.clearLane(a, enemy, 0.21));
+    candidates.sort((left, right) => distance(a, left) - distance(a, right));
+    const enemy = candidates[0];
+    const toward = a.team === 0 ? 1 : -1;
+    const side = lane % 2 ? -1 : 1;
+    const flanks = [2.7, 4.25, 5.55, 1.3];
+    const lateral = flanks[lane] ?? 3;
+    const forward = a.weapon === "bucket" ? 2.15 : 4.4;
+    const positions = [
+      { x: tank.x - toward * forward, z: side * lateral },
+      { x: tank.x + toward * forward, z: side * lateral },
+      { x: tank.x - toward * (forward + 0.9), z: -side * 2.9 },
+    ].filter((p) => distance(p, tank) < w.reach - 0.25 && this.clearLane(p, tank, 0.28));
+    const attack = positions[0] ?? { x: tank.x - toward * 4, z: side * 2 };
+    const tankOpen = !defend && distance(a, tank) <
+      Math.min(R.botGoalRange, (a.weapon === "charge" ? 15 : w.reach) - 0.2) && this.clearLane(a, tank, 0.22);
+    const target = enemy && (defend || distance(a, enemy) < 5 || !tankOpen) ? enemy.id : tankOpen ? -1 : -2;
+    let dest: Point = defend
+      ? { x: home.x + toward * (4 + lane % 2), z: side * (2.4 + lateral * 0.4) }
+      : attack;
+    if (enemy && target === enemy.id && (defend || distance(enemy, home) >= 12)) {
+      const range = distance(a, enemy);
+      const ideal = a.weapon === "bucket" ? 3.3 : Math.min(7.5, w.reach * 0.57);
+      if (range > ideal + 0.8) {
+        const approach = (range - ideal) / range;
+        const chase = { x: a.x + (enemy.x - a.x) * approach, z: a.z + (enemy.z - a.z) * approach };
+        if (!defend || distance(chase, home) < 10.5) dest = chase;
+      }
+      else if (range < ideal - 1) {
+        dest = { x: a.x + (a.x - enemy.x) * 0.42, z: a.z + (a.z - enemy.z) * 0.42 };
+      } else dest = { x: a.x, z: a.z };
+    } else if (tankOpen && distance(a, tank) < w.reach * 0.67) dest = { x: a.x, z: a.z };
+    return { at, dest, target, mode: "fight" };
+  }
+
+  private botSkill(a: Actor, target?: Actor) {
+    if (!a.crew || this.skillProblem(a)) return false;
+    const range = target ? distance(a, target) : Infinity;
+    switch (a.crew) {
+      case "steam":
+        return a.wet > 36 || (range < CREW.steam.radius && a.wet > 17) ||
+          this.actors.some((ally) => ally.team === a.team && !ally.out &&
+            ally.wet > 40 && distance(a, ally) <= CREW.steam.radius);
+      case "rush": return range < CREW.rush.reach && range > 2.1 && a.wet < 68;
+      case "pulse": return range < CREW.pulse.reach && !!target && (target.wet > 29 || range < 4.5);
+      case "snowball": return range < CREW.snowball.radius + 4 && range > 2;
+      case "finn":
+        return range < CREW.finn.radius * 0.85 ||
+          (a.clips[a.clip] < WEAPONS[a.weapon].costWater && range < 12);
+      case "shadow": return a.wet > 63 || (a.wet > 32 && range < 4);
+      case "overclock":
+        return a.wet < 55 && (range < 10 || (a.fill && a.fillProgress < 0.5));
+    }
+  }
+
+  private bot(a: Actor): Input {
+    const i: Input = { ...neutral, aim: a.aiTarget };
+    const w = WEAPONS[a.weapon];
+    if (a.clips[a.clip] < w.costWater && Math.max(...a.clips) >= w.costWater && !a.fill && !this.source(a))
       i.reload = true;
-    const tank = TANKS[other(a.team)],
-      low = !this.surge && (total(a) < w.costWater * 1.45 || a.fill);
-    const retreat = a.wet > R.botWetRetreatAt && this.time - a.lastHit < 5;
-    const home = TANKS[a.team],
-      enemyBase = BASES[other(a.team)];
-    const laneId = this.actors.filter(
-      (ally) => ally.id < a.id && ally.team === a.team && ally.id !== 0,
-    ).length;
-    let enemy: Actor | undefined;
-    let intruder: Actor | undefined;
-    let closestHome = 11.5;
-    let nearest = Infinity;
-    for (const other of this.actors) {
-      if (
-        other.team === a.team ||
-        other.out ||
-        other.protectedUntil > this.time ||
-        shadowed(other, this.time)
-      )
-        continue;
-      const range = distance(a, other);
-      const homeDistance = distance(home, other);
-      if (homeDistance < closestHome) {
-        intruder = other;
-        closestHome = homeDistance;
-      }
-      if (distance(other, enemyBase) < 6) continue;
-      if (range < nearest) {
-        enemy = other;
-        nearest = range;
-      }
+    let plan = this.botPlans.get(a.id);
+    if (!plan || this.time >= plan.at) {
+      plan = this.botPlan(a);
+      this.botPlans.set(a.id, plan);
     }
-    let dest: Point;
-    if (low) {
-      dest = BASES[a.team];
-      for (const source of SOURCES)
-        if (
-          this.sourceAllowed(a, source) &&
-          distance(source, enemyBase) > 6 &&
-          distance(a, source) < distance(a, dest)
-        )
-          dest = source;
-      if (this.source(a)) {
-        i.interact = !a.fill;
-        return i;
+    if (plan.mode === "fill" && this.source(a)) {
+      i.reload = !a.fill && total(a) < capacity(a) - 0.01;
+      i.skill = a.fill && a.crew === "overclock" && this.botSkill(a);
+      return i;
+    }
+    if (plan.mode === "retreat" && dryAt(a)) {
+      i.skill = a.crew === "steam" && this.botSkill(a);
+      return i;
+    }
+    const target = plan.target >= 0 ? this.actors[plan.target] : undefined;
+    const destination = plan.dest;
+    const visible = target && this.botVisible(a, target) ? target : undefined;
+    const aim = visible ?? (plan.target === -1 ? TANKS[other(a.team)] : undefined);
+    i.aim = aim ?? destination;
+    if (plan.target !== a.seenTarget) {
+      a.seenTarget = plan.target;
+      a.seenAt = this.time;
+      a.aimAt = 0;
+    }
+    const reacted = this.time - a.seenAt >= R.botReact;
+    i.skill = (reacted || plan.mode === "retreat") && this.botSkill(a, visible);
+    const available = this.surge || a.clips[a.clip] + a.pack >= w.costWater;
+    if (aim && reacted && available && !i.skill && a.skill.veilUntil <= this.time) {
+      const range = distance(a, aim);
+      if (this.time >= a.aimAt) {
+        a.aimAt = this.time + 0.24;
+        const error = visible ? Math.max(R.botAccuracy, Math.atan2(0.95, range)) : R.botAccuracy * 0.32;
+        a.aimAngle = Math.atan2(aim.z - a.z, aim.x - a.x) + (this.random() * 2 - 1) * error;
       }
-    } else if (retreat) dest = BASES[a.team];
-    else {
-      const defender =
-        laneId === 0 ||
-        (a.team === 1 && laneId === 3) ||
-        (!!intruder && laneId === 1 && distance(intruder, home) < 7.4);
-      const towardCenter = a.team === 0 ? 1 : -1;
-      const cover = {
-        x: home.x + towardCenter * (laneId ? 7 : 3.6),
-        z: (laneId ? -1 : 1) * towardCenter * 2.3,
-      };
-      const close = a.weapon === "bucket";
-      const flanker = laneId === 2;
-      const side = (flanker ? 1 : -1) * towardCenter;
-      const attack = {
-        x: tank.x - towardCenter * (close ? 2.95 : 6.55),
-        z: side * (close ? 3.8 : 5.1),
-      };
-      const clearLane = (from: Point, to: Point) =>
-        !OBSTACLES.some(
-          (o) => contact(from.x, from.z, to.x, to.z, o, o.r + 0.21) < 1,
-        ) &&
-        !WALLS.some((wall) => wallContact(from, to.x, to.z, wall, 0.21) < 1);
-      dest = defender ? cover : attack;
-      if (flanker && a.x * towardCenter < 11.7) {
-        const edge = side * 18.4;
-        dest =
-          a.z * side < 16
-            ? { x: -5.3 * towardCenter, z: edge }
-            : { x: 13.15 * towardCenter, z: edge };
-      }
-      const visible = (p: Point) => clearLane(a, p);
-      if (defender) {
-        enemy = intruder;
-        nearest = enemy ? distance(a, enemy) : Infinity;
-      }
-      const threat =
-        enemy &&
-        nearest < Math.min(R.botEngageRange, w.reach * 0.9) &&
-        visible(enemy);
-      const tankOpen =
-        !defender &&
-        distance(a, tank) < Math.min(R.botGoalRange, w.reach - 0.2) &&
-        visible(tank);
-      const engage =
-        threat && (defender || nearest < 5 || (laneId === 1 && !tankOpen));
-      if (enemy && engage && (!defender || distance(a, home) < 10.5)) {
-        const delta = distance(a, enemy);
-        const chase =
-          delta > R.botCoverRange
-            ? enemy
-            : {
-                x: a.x + (a.x - enemy.x) * 0.55,
-                z: a.z + (a.z - enemy.z) * 0.55,
-              };
-        if (
-          distance(chase, enemyBase) > 7 &&
-          (!defender || distance(chase, home) < 10.5)
-        )
-          dest = chase;
-      }
-      i.aim = engage && enemy ? enemy : tank;
-      const target = engage && enemy ? enemy.id : tankOpen ? -1 : -2;
-      if (target !== a.seenTarget) {
-        a.seenTarget = target;
-        a.seenAt = this.time;
-        a.aimAt = 0;
-      }
-      const ready = target !== -2 && this.time - a.seenAt >= R.botReact;
-      if (ready && engage && a.crew && !this.skillProblem(a)) {
-        i.skill =
-          a.crew === "steam"
-            ? a.wet > 23 && nearest < CREW.steam.radius
-            : a.crew === "shadow" || a.crew === "overclock"
-              ? a.wet > 56
-              : nearest <
-                (a.crew === "finn"
-                  ? CREW.finn.radius
-                  : a.crew === "rush"
-                    ? CREW.rush.reach
-                    : a.crew === "pulse"
-                      ? CREW.pulse.reach
-                      : 9);
-      }
-      if (
-        ready &&
-        (this.surge || a.clips[a.clip] + a.pack >= w.costWater) &&
-        a.skill.veilUntil <= this.time &&
-        !(i.skill && a.crew === "shadow")
-      ) {
-        if (this.time >= a.aimAt) {
-          a.aimAt = this.time + 0.24;
-          const uncertainty = engage
-            ? Math.max(R.botAccuracy, Math.atan2(0.95, nearest))
-            : R.botAccuracy * 0.32;
-          a.aimAngle =
-            Math.atan2(i.aim.z - a.z, i.aim.x - a.x) +
-            (this.random() * 2 - 1) * uncertainty;
+      const dx = Math.cos(a.aimAngle), dz = Math.sin(a.aimAngle);
+      i.aim = { x: a.x + dx * 12, z: a.z + dz * 12 };
+      const trigger = a.shot <= 1 / 60 && this.time >= a.aiAt;
+      const held = a.weapon === "electric" && this.time > a.aiAt - 0.23;
+      const reach = a.weapon === "charge" && !visible ? 15 : w.reach;
+      const padding = a.weapon === "charge" ? R.chargeBeamRadius :
+        a.weapon === "bucket" ? 0 : shotSize(range / reach, a.weapon);
+      const end = { x: a.x + dx * Math.min(range, reach), z: a.z + dz * Math.min(range, reach) };
+      const origin = a.weapon === "bucket" ? a : wetOrigin(a, dx, dz);
+      const impact = a.weapon === "bucket" ? undefined : this.trace(origin, end.x, end.z, padding, a);
+      const clear = range <= reach && this.clearLane(origin, aim, padding) &&
+        (!impact || !!impact.target || !!impact.tank) && this.clearLane(origin, end, padding);
+      if (a.weapon === "charge") {
+        i.fire = a.charge > 0 || (clear && trigger);
+        if (clear && a.charge >= R.chargeMax) {
+          i.fire = false;
+          i.release = true;
         }
-        i.aim = {
-          x: a.x + Math.cos(a.aimAngle) * 12,
-          z: a.z + Math.sin(a.aimAngle) * 12,
-        };
-        const withinBurst =
-          a.weapon === "electric" && this.time > a.aiAt - 0.23;
-        i.fire = a.weapon === "charge" ? a.charge < 0.75 : withinBurst;
-        i.release = a.weapon === "charge" && !i.fire;
-        i.press = a.shot <= 0 && this.time >= a.aiAt;
-        if (i.press)
-          a.aiAt = this.time + R.botThinkDelay * (0.93 + this.random() * 0.23);
+      } else if (clear) {
+        i.fire = held;
+        i.press = trigger;
       }
-      if (
-        threat &&
-        a.uses &&
-        ((a.gadget === "soap" && nearest > 4) ||
-          (a.gadget !== "soap" && a.wet > 32))
-      )
-        i.gadget = true;
+      if (i.press || i.release)
+        a.aiAt = this.time + R.botThinkDelay * (0.93 + this.random() * 0.23);
     }
-    if (low || retreat) i.aim = dest;
-    a.aiTarget = dest;
-    if (distance(a, dest) > 0.68) {
-      if (
-        this.time >= a.navAt ||
-        distance(a.navGoal, dest) > 3.8 ||
-        (a.navPoint !== a.navGoal && distance(a, a.navPoint) < 0.64)
-      ) {
-        a.navAt = this.time + 0.47;
-        a.navGoal = dest;
-        a.navPoint = routeStep(a, dest);
+    // Hold an existing charge until a clear shot returns. Refill cancels it.
+    if (a.weapon === "charge" && a.charge && !i.release && plan.mode !== "fill") i.fire = true;
+    if (visible && reacted && a.uses && this.clearLane(a, visible, 0.2)) {
+      const range = distance(a, visible);
+      i.gadget = a.gadget === "soap" ? range > 4 && range < 8 :
+        a.wet > 32 && range < (a.gadget === "balloon" ? R.balloonReach : R.bubbleReach);
+    }
+
+    a.aiTarget = destination;
+    if (distance(a, destination) > 0.68) {
+      if (this.time >= a.navAt) {
+        const nav = this.botNav.get(a.id);
+        if (nav && this.time >= nav.resetAt) nav.failed = [];
+        const next = routeStep(a, destination, nav?.failed);
+        a.navAt = this.time + (next ? 0.36 + 0.022 * a.id : 0.7);
+        a.navPoint = next ?? { x: a.x, z: a.z };
       }
       const angle = Math.atan2(a.navPoint.z - a.z, a.navPoint.x - a.x);
-      const pace = Math.min(
-        i.fire || i.press ? 0.67 : 1,
-        distance(a, a.navPoint) / 0.95,
-      );
+      const pace = Math.min(i.fire || i.press ? 0.67 : 1, distance(a, a.navPoint) / 0.95);
       i.x = Math.cos(angle) * pace;
       i.z = Math.sin(angle) * pace;
       if (a.boost > 0 && !i.fire && distance(a, a.navPoint) > 6)

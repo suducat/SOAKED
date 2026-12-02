@@ -23,10 +23,12 @@ import type { CrewId, Point, Weapon } from "./config.ts";
 import { dryAt, finnSwimming, Match, neutral, shallow, shadowReady, shadowed } from "./game.ts";
 import { cardArt } from "./card-art.ts";
 import { unavailable } from "./shop.ts";
-import type { Event, Input } from "./game.ts";
+import type { Event, Input, Loadout } from "./game.ts";
 import { Thumbstick } from "./touch.ts";
 import type { View } from "./view.ts";
 import { Sound } from "./audio.ts";
+import { DuelLink, DuelSync, duelAvailable } from "./duel.ts";
+import { ROOM_CODE, type ServerMessage } from "./duel-protocol.ts";
 import { poolRadii } from "./pool.ts";
 import { lobbyScene, loadoutScene, switchLoadoutMember } from "./front-scenes.ts";
 
@@ -127,7 +129,14 @@ let match: Match | null = null;
 let selected: CrewId = import.meta.env.MODE === "crew-preview" ? "rush" : "steam";
 let selectedWeapon: Weapon = "manual";
 let selectionTraining = false;
+let duelLink: DuelLink | undefined;
+let duelSync: DuelSync | undefined;
+let duelNotice = "";
+let duelTimer = 0;
+let duelCode = "";
+let duelLoadout: Loadout = { crew: "steam", weapon: "manual" };
 let mode:
+  | "duel"
   | "crew"
   | "menu"
   | "play"
@@ -223,6 +232,7 @@ function go(next: typeof mode) {
   hud.hidden =
     !match ||
     mode === "menu" ||
+    mode === "duel" ||
     mode === "crew" ||
     mode === "guide" ||
     (mode === "settings" && !match);
@@ -232,13 +242,21 @@ function go(next: typeof mode) {
   if (match && !hud.hidden) paintHUD();
   if (match) scheduleFrame();
 }
+function leaveDuel() {
+  clearInterval(duelTimer);
+  duelLink?.close();
+  duelLink = undefined;
+  duelSync = undefined;
+}
+
 function mainMenu() {
+  leaveDuel();
   view?.leaveMatch();
   match = null;
   go("menu");
 }
 let loading: ReturnType<typeof createLoadingScene> | undefined;
-async function start(training: boolean) {
+async function start(training: boolean, online?: DuelSync) {
   const sequence = createLoadingScene(!settings.dynamic || matchMedia("(prefers-reduced-motion: reduce)").matches);
   loading = sequence;
   sound.init();
@@ -246,7 +264,7 @@ async function start(training: boolean) {
   const active = () => loading === sequence && mode === "loading";
   const report = (step: LoadingStep) => { if (active()) sequence.report(step); };
   report("sound");
-  const nextMatch = new Match(training, Math.random, true, selected, selectedWeapon);
+  const nextMatch = online?.match ?? new Match(training, Math.random, true, selected, selectedWeapon);
   let timer = 0;
   try {
     const prepare = async () => {
@@ -281,12 +299,13 @@ async function start(training: boolean) {
     console.error(error);
     sequence.fail(error instanceof Error ? error.message : "竞技场加载失败，请重试。");
     loading = undefined;
+    if (online) endDuel("竞技场加载失败，请重试。");
     return;
   } finally {
     clearTimeout(timer);
   }
   match = nextMatch;
-  if (!training) match.countdown = R.matchCountdown;
+  if (!training && !online) match.countdown = R.matchCountdown;
   if (training) match.player.coins = 999;
   sequence.report("scene");
   hud.replaceChildren();
@@ -300,6 +319,10 @@ async function start(training: boolean) {
   hitUntil = 0;
   momentumCue = 0;
   steamHudUntil = 0;
+  if (online) {
+    duelLink?.send({ type: "loaded" });
+    return;
+  }
   announce(
     training
       ? touchMode
@@ -310,6 +333,101 @@ async function start(training: boolean) {
   sequence.leave();
   go(training ? "play" : "countdown");
 }
+function endDuel(reason: string) {
+  leaveDuel();
+  view?.leaveMatch();
+  match = null;
+  duelNotice = reason;
+  go("duel");
+}
+
+function duelStatus() {
+  return duelLink?.code
+    ? "已连接 · " + (duelLink.ping === undefined ? "Ping …" : `Ping ${duelLink.ping} ms`)
+    : duelLink ? "正在连接…" : duelAvailable ? "输入好友房间码或创建房间。" : "当前版本尚未配置联机服务。";
+}
+
+function paintDuel() {
+  const joined = !!duelLink?.code;
+  const seat = duelLink?.seats[duelLink.seat];
+  const options = <T extends string>(ids: readonly T[], selected: T, name: (id: T) => string) =>
+    ids.map((id) => `<option value="${id}" ${id === selected ? "selected" : ""}>${name(id)}</option>`).join("");
+  overlay.innerHTML = `<section class="dialog">
+    <div class="dialog-top"><h1>好友单挑 <small>DUEL</small></h1>${btn("返回", "menu", "plain")}</div>
+    <p id="duel-status" role="status"></p>
+    <p id="duel-notice" role="status"></p>
+    ${joined ? `<p>房间码 <strong>${duelLink!.code}</strong></p>
+      <label>角色 <select id="duel-crew" ${seat?.ready ? "disabled" : ""}>${options(CREW_IDS, duelLoadout.crew, (id) => CREW[id].name)}</select></label>
+      <label>水具 <select id="duel-weapon" ${seat?.ready ? "disabled" : ""}>${options(Object.keys(WEAPONS) as Weapon[], duelLoadout.weapon, (id) => WEAPONS[id].name)}</select></label>
+      <p>${duelLink!.seats.map((player, i) => {
+        if (!player) return `${i === 0 ? "房主" : "好友"} · 等待加入`;
+        return `${i === 0 ? "房主" : "好友"} · ${player.ready ? "已准备" : "未准备"}`;
+      }).join("　")}</p>
+      ${btn(seat?.ready ? "取消准备" : "准备", "duel-ready", "primary")}
+      ${btn("离开房间", "duel-leave", "plain")}`
+    : duelAvailable ? `<form id="duel-join"><label>六位房间码 <input id="duel-code" value="${duelCode}" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required ${duelLink ? "disabled" : ""}></label>
+      <button class="btn secondary" ${duelLink ? "disabled" : ""}>加入房间</button></form>
+      ${duelLink ? btn("取消", "duel-leave", "plain") : btn("创建房间", "duel-create", "primary")}` : ""}
+    </section>`;
+  write("duel-status", duelStatus());
+  write("duel-notice", duelNotice);
+}
+
+function receiveDuel(data: ServerMessage, link: DuelLink) {
+  if (link !== duelLink) return;
+  if (data.type === "welcome" || data.type === "lobby") {
+    if (data.type === "lobby" && match?.duel && match.winner !== null) {
+      clearInterval(duelTimer);
+      duelSync = undefined;
+      view?.leaveMatch();
+      match = null;
+      go("duel");
+    } else if (mode === "duel") paintDuel();
+  } else if (data.type === "pong") {
+    write(mode === "duel" ? "duel-status" : "duel-hud-status", duelStatus());
+  } else if (data.type === "prepare") {
+    duelSync = new DuelSync(link, Match.createDuel(data.loadouts, link.seat));
+    void start(false, duelSync);
+  } else if (data.type === "start" && mode === "loading" && match?.duel && duelSync) {
+    loading?.leave();
+    acc = 0;
+    duelSync.start(performance.now());
+    duelTimer = window.setInterval(() => {
+      const input = mode === "play" && !document.hidden ? sample() : { ...neutral, aim };
+      duelSync?.advance(performance.now(), input, onEvent);
+    }, 20);
+    announce("单挑开始！", 1);
+    go("play");
+  } else if (data.type === "input") duelSync?.receiveInput(data.input);
+  else if (data.type === "snapshot" && duelSync) {
+    duelSync.receiveSnapshot(data.state, performance.now()).forEach(onEvent);
+  }
+}
+
+function connectDuel(room: string) {
+  if (!duelAvailable || duelLink) return;
+  duelNotice = "";
+  try { duelLink = new DuelLink(room, receiveDuel, endDuel); }
+  catch { duelNotice = "联机地址无效或不可用。"; }
+  paintDuel();
+}
+
+overlay.addEventListener("submit", (event) => {
+  if ((event.target as HTMLElement).id !== "duel-join") return;
+  event.preventDefault();
+  const code = get<HTMLInputElement>("duel-code").value.trim();
+  if (ROOM_CODE.test(code)) {
+    duelCode = code;
+    connectDuel(code);
+  }
+});
+
+overlay.addEventListener("change", (event) => {
+  const field = event.target as HTMLSelectElement;
+  if (field.id === "duel-crew") duelLoadout.crew = field.value as CrewId;
+  if (field.id === "duel-weapon") duelLoadout.weapon = field.value as Weapon;
+});
+
 function selectMember(training: boolean) {
   selectionTraining = training;
   // Fetch the engine while the player is choosing, without opening WebGL.
@@ -350,8 +468,12 @@ function paintOverlay() {
     overlay.innerHTML = `<div class="match-countdown" role="status"><strong id="countdown-number">${Math.ceil(match!.countdown)}</strong><span>准备开赛</span></div>`;
     return;
   }
+  if (mode === "duel") {
+    paintDuel();
+    return;
+  }
   if (mode === "menu") {
-    overlay.innerHTML = lobbyScene();
+    overlay.innerHTML = lobbyScene(import.meta.env.MODE !== "offline");
     return;
   }
   if (mode === "crew") {
@@ -416,8 +538,17 @@ function paintOverlay() {
   }
   if (!match) return;
   if (mode === "pause") {
-    overlay.innerHTML = `<section class="dialog pause"><div class="dialog-top"><h1>比赛暂停</h1></div>
+    overlay.innerHTML = `<section class="dialog pause"><div class="dialog-top"><h1>${match.duel ? "单挑仍在进行" : "比赛暂停"}</h1></div>
       ${btn("继续", "resume", "primary")}${match.training ? btn("切换成员", "cycle-crew", "plain") + btn("试用装备", "training-shop", "plain") : ""}${btn("设置", "settings", "secondary")}${btn("返回主菜单", "menu", "plain")}</section>`;
+    return;
+  }
+  if (match.duel) {
+    const local = match.player.team;
+    const result = match.winner === "draw" ? "平局" : match.winner === local ? "胜利" : "落败";
+    overlay.innerHTML = `<section class="dialog result"><h1>${result}</h1>
+      <p>使对手湿透出局次数</p>
+      <p>你 ${match.scores[local]} · 好友 ${match.scores[1 - local]}</p>
+      <div class="result-actions">${btn("再来一局", "duel-rematch", "primary")}${btn("主菜单", "menu", "secondary")}</div></section>`;
     return;
   }
   const a = match.player,
@@ -521,7 +652,7 @@ function readyShop() {
 }
 function setupHUD() {
   hud.innerHTML = `<span class="hud-brand" aria-hidden="true">SOAKED<i>!</i></span><header class="scoreboard"><div class="team aqua"><div><b><i aria-hidden="true">≋</i> 碧浪</b><strong id="score0"></strong></div><div class="meter"><i id="fill0"></i></div></div>
-  <div class="timer"><strong id="clock"></strong><span id="match-type">水箱大战</span></div>
+  <div class="timer"><strong id="clock"></strong><span id="match-type">水箱大战</span><small id="duel-hud-status"></small></div>
   <div class="team coral"><div><b>珊瑚 <i aria-hidden="true">✦</i></b><strong id="score1"></strong></div><div class="meter"><i id="fill1"></i></div></div></header>
   <section class="status match-vitals" aria-label="湿透与连击">
     <div class="hud-liquid"><div class="wet-label"><span><i aria-hidden="true">◒</i> 湿透值</span><b id="wet-value"></b></div>
@@ -561,9 +692,20 @@ const width = (id: string, n: number) => {
 };
 function paintHUD() {
   if (!match) return;
-  if (!get("score0")) setupHUD();
+  if (!get("score0")) {
+    setupHUD();
+    hud.classList.toggle("duel-hud", match.duel);
+    get("gadget").hidden = match.duel;
+    get("touch-gadget").hidden = match.duel;
+    if (match.duel) {
+      hud.querySelectorAll(".scoreboard .team b").forEach((label, i) => {
+        label.textContent = i === match!.player.team ? "你 · 击出" : "好友 · 击出";
+      });
+    }
+  }
   const a = match.player,
     w = WEAPONS[a.weapon];
+  if (match.duel) write("duel-hud-status", duelStatus());
   for (const i of [0, 1] as const) {
     write("score" + i, scoreText(match.scores[i]));
     width("fill" + i, pct(match.scores[i], R.target));
@@ -573,7 +715,7 @@ function paintHUD() {
     "match-type",
     match.training
       ? "训练场"
-      : `第 ${match.round} / ${R.rounds} 轮${match.surge ? " · 爆发" : ""}`,
+      : match.duel ? "好友单挑" : `第 ${match.round} / ${R.rounds} 轮${match.surge ? " · 爆发" : ""}`,
   );
   get("clock").classList.toggle("urgent", match.surge);
   document.body.classList.toggle("surge", match.surge);
@@ -766,9 +908,9 @@ function drawMap() {
   for (const a of match.actors) {
     if (a.out || (a.team !== match.player.team && shadowed(a, match.time)))
       continue;
-    context.fillStyle = a.id === 0 ? "#fff5ac" : TEAMS[a.team].css;
+    context.fillStyle = a.id === match.player.id ? "#fff5ac" : TEAMS[a.team].css;
     context.beginPath();
-    context.arc(x(a.x), z(a.z), a.id === 0 ? 4 : 2.4, 0, Math.PI * 2);
+    context.arc(x(a.x), z(a.z), a.id === match.player.id ? 4 : 2.4, 0, Math.PI * 2);
     context.fill();
   }
 }
@@ -850,7 +992,7 @@ function onEvent(e: Event) {
       ? undefined
       : (match.actors[e.owner]?.crew ?? undefined),
   );
-  if (e.owner === 0 && e.kind === "goal") {
+  if (e.owner === match.player.id && e.kind === "goal") {
     streak = performance.now() < streakUntil ? streak + 1 : 1;
     streakUntil = performance.now() + 1700;
     announce(
@@ -862,14 +1004,14 @@ function onEvent(e: Event) {
     hitUntil = performance.now() + 220;
     hitKind = "goal";
   }
-  if (e.owner === 0 && e.kind === "hit") {
+  if (e.owner === match.player.id && e.kind === "hit") {
     const now = performance.now();
     hitStreak = now - hitAt < 780 ? hitStreak + 1 : 1;
     hitAt = now;
     hitUntil = now + 160;
     hitKind = hitStreak >= 3 ? "combo" : "hit";
   }
-  if (e.owner === 0 && e.kind === "flag") {
+  if (e.owner === match.player.id && e.kind === "flag") {
     hitUntil = performance.now() + 420;
     hitKind = "flag";
     announce("对手湿透出局！", 1.15);
@@ -883,17 +1025,17 @@ function onEvent(e: Event) {
     );
     momentumCue = performance.now() + 680;
   }
-  if (e.target === 0 && e.kind === "hit")
+  if (e.target === match.player.id && e.kind === "hit")
     dropUntil =
       performance.now() + (match.player.gear.has("goggles") ? 215 : 650);
-  if (e.target === 0 && e.kind === "stun") shockAt = match.time;
-  if (e.owner === 0 && e.kind === "shadow-return")
+  if (e.target === match.player.id && e.kind === "stun") shockAt = match.time;
+  if (e.owner === match.player.id && e.kind === "shadow-return")
     announce("影返 · 已复活", 1.4);
-  if (e.owner === 0 && e.kind === "flag" && match.player.crew === "steam")
+  if (e.owner === match.player.id && e.kind === "flag" && match.player.crew === "steam")
     steamHudUntil = match.time + 1.1;
-  if (e.target === 0 && e.kind === "steam-heal" && e.value)
+  if (e.target === match.player.id && e.kind === "steam-heal" && e.value)
     announce("蒸汽恢复 −" + Math.round(e.value) + " 湿透", 1.05);
-  if (e.owner === 0 && match.player.crew) {
+  if (e.owner === match.player.id && match.player.crew) {
     const c = CREW[match.player.crew];
     if (e.kind === "skill-" + match.player.crew) announce(c.active, 0.9);
     if (e.kind === "skill-refresh") announce("技能已刷新 · 右键", 1.15);
@@ -903,18 +1045,18 @@ function onEvent(e: Event) {
     if (e.kind === "finn-water") announce(c.passive, 1);
     if (e.kind === "time-arrive") announce("已回到时间节点", 1);
   }
-  if (e.owner === 0 && e.kind === "fill-end") announce("补给完成");
-  if (e.owner === 0 && e.kind === "empty") announce("水量不足 · 到水源按 R");
+  if (e.owner === match.player.id && e.kind === "fill-end") announce("补给完成");
+  if (e.owner === match.player.id && e.kind === "empty") announce("水量不足 · 到水源按 R");
   if (e.kind === "surge")
     announce("最后 10 秒 · 无限水量 · 水箱得分 ×0.7", 2.25);
-  if (e.kind === "momentum" && e.owner === 0) {
+  if (e.kind === "momentum" && e.owner === match.player.id) {
     momentumCue = performance.now() + 480;
     announce("连击爆发！", 1.1);
   }
   if (e.kind === "finish") {
     resultAt = performance.now() + 1450;
     announce(
-      match.winner === 0
+      match.duel ? (match.winner === "draw" ? "平局" : match.winner === match.player.team ? "胜利！" : "落败") : match.winner === 0
         ? "碧浪胜利！"
         : match.winner === 1
           ? "珊瑚胜利！"
@@ -955,6 +1097,22 @@ overlay.addEventListener("click", (e) => {
       }
       break;
     }
+    case "duel":
+      duelNotice = "";
+      go("duel");
+      break;
+    case "duel-create":
+      connectDuel("create");
+      break;
+    case "duel-ready":
+      if (duelLink) duelLink.send({ type: "ready", ready: !duelLink.seats[duelLink.seat]?.ready, loadout: duelLoadout });
+      break;
+    case "duel-rematch":
+      duelLink?.send({ type: "rematch" });
+      break;
+    case "duel-leave":
+      endDuel("");
+      break;
     case "start":
       selectMember(false);
       break;
@@ -1054,7 +1212,7 @@ window.addEventListener("keydown", (e) => {
     if (mode === "play") go("pause");
     else if (mode === "pause") go("play");
     else if (mode === "settings") go(settingsBack);
-    else if (mode === "guide" || mode === "crew" || mode === "loading")
+    else if (mode === "guide" || mode === "duel" || mode === "crew" || mode === "loading")
       mainMenu();
     return;
   }
@@ -1080,6 +1238,7 @@ function queueAction(code: string) {
     go("shop");
     return;
   }
+  if (match?.duel && (code === "KeyQ" || code === "KeyE")) return;
   if (code === "KeyQ" && match && match.player.gadget !== "soap") {
     const a = match.player;
     if (a.uses && !a.out && !a.fill && a.hose < 0) {
@@ -1099,6 +1258,7 @@ function queueAction(code: string) {
     return;
   }
   if (code === "Tab") {
+    if (match?.duel) return;
     board = true;
     paintHUD();
     return;
@@ -1131,7 +1291,7 @@ window.addEventListener("keyup", (e) => {
   }
 });
 window.addEventListener("blur", () => {
-  if (mode === "play" && match?.winner === null) go("pause");
+  if (mode === "play" && match?.winner === null && !match.duel) go("pause");
   else clearInput();
 });
 window.addEventListener("pointermove", (e) => {
@@ -1226,7 +1386,7 @@ document.addEventListener("pointerout", (e) => {
 });
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) return;
-  if (mode === "play" && match?.winner === null) go("pause");
+  if (mode === "play" && match?.winner === null && !match.duel) go("pause");
   else clearInput();
 });
 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
@@ -1303,16 +1463,20 @@ const tick = (now: number) => {
       paintShopClock();
     }
   }
-  if (mode === "play" && match) {
+  const playingDuel = !!duelSync && match.duel &&
+    (mode === "play" || mode === "pause" || mode === "settings");
+  if ((mode === "play" || playingDuel) && match) {
     if (!touchMode) aim = view.pick(mx, my);
-    acc += wasShopping ? 0 : elapsed;
-    while (acc >= FIXED_STEP) {
-      match.step(FIXED_STEP, sample());
-      acc -= FIXED_STEP;
-      match.events.forEach(onEvent);
-      if (match.shop.phase !== "play") {
-        go("shop");
-        break;
+    if (!playingDuel) {
+      acc += wasShopping ? 0 : elapsed;
+      while (acc >= FIXED_STEP) {
+        match.step(FIXED_STEP, sample());
+        acc -= FIXED_STEP;
+        match.events.forEach(onEvent);
+        if (match.shop.phase !== "play") {
+          go("shop");
+          break;
+        }
       }
     }
     if (match.player.out || match.player.fill || match.player.hose >= 0)
@@ -1376,11 +1540,12 @@ const tick = (now: number) => {
     mode === "settings" ||
     mode === "result" ||
     mode === "shop";
+  const blend = playingDuel ? duelSync!.blend(performance.now()) : acc / FIXED_STEP;
   if (!paused) view.updateQuality(realElapsed, now);
   if (view.needsRender || now < celebrationUntil || !paused) {
     const renderDt = Math.min(0.1, (now - lastPaint) / 1000);
     if (!paused || match.time === 0)
-      view.prepareCamera(paused ? 0 : renderDt, match, acc / FIXED_STEP);
+      view.prepareCamera(paused ? 0 : renderDt, match, blend);
     const aimPoint = touchMode ? touchAim(match.player) : view.pick(mx, my);
     if (!paused) {
       const cursor = touchMode ? view.aimScreen(aimPoint) : undefined;
@@ -1404,7 +1569,7 @@ const tick = (now: number) => {
       renderDt,
       match,
       paused,
-      paused ? 1 : acc / FIXED_STEP,
+      paused ? 1 : blend,
       preview,
       mode === "result",
       aimPoint,
