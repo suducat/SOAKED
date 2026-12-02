@@ -439,7 +439,7 @@ export class Effects {
           );
         break;
       case "skill-pulse":
-        this.skillWave(event, CREW.pulse.reach, 0x39c9ff, false);
+        this.skillWave(event, event.value ?? CREW.pulse.reach, 0x39c9ff, false);
         break;
       case "pulse-water": {
         const pool = POOLS[event.value ?? -1];
@@ -454,7 +454,7 @@ export class Effects {
         break;
       }
       case "skill-finn":
-        this.skillWave(event, CREW.finn.radius, 0x51cfff, false);
+        this.skillWave(event, event.value ?? CREW.finn.radius, 0x51cfff, false);
         break;
       case "skill-snowball":
       case "shield":

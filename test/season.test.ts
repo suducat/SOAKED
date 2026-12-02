@@ -279,3 +279,22 @@ test("补给临近消失时，经济增益改变 AI 对剩余争夺窗口的判�
   assert.equal(contests(0), false);
   assert.equal(contests(.3), true);
 });
+
+
+test("升级后的脉冲与小鲨将实际技能范围传给特效，幻影按升级后的时长渐隐", () => {
+  for (const [crew, reach] of [["pulse", 8.6], ["finn", 11.5]] as const) {
+    const m = new Match(true, () => .5, false, crew);
+    const a = m.player;
+    Object.assign(a, { x: 0, z: -7 });
+    assert.ok(m.buy(a, "skill", "active"));
+    assert.ok(m.buy(a, "skill", "active"));
+    m.step(dt, { ...neutral, skill: true });
+    assert.equal(m.events.find(e => e.kind === "skill-" + crew)?.value, reach);
+  }
+  const m = new Match(true, () => .5, false, "shadow");
+  const a = m.player;
+  assert.ok(m.buy(a, "skill", "active"));
+  assert.ok(m.buy(a, "skill", "active"));
+  m.step(dt, { ...neutral, skill: true });
+  near(a.skill.veilUntil - m.time, 6);
+});

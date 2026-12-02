@@ -1,6 +1,7 @@
 import { clipPlayback } from "./clip-playback.ts";
 import * as T from "three";
 import { CREW, RULES, WEAPONS, type CrewId, type Weapon } from "./config.ts";
+import { crewStats } from "./growth.ts";
 import { finnSwimming, shadowReady, type Actor } from "./game.ts";
 import {
   actionOf,
@@ -476,7 +477,7 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
         veilLeft > 0
           ? Math.min(
               1,
-              (CREW.shadow.duration - veilLeft) / CREW.shadow.fade,
+              (crewStats(a, "shadow").duration - veilLeft) / CREW.shadow.fade,
               veilLeft / 0.26,
             )
           : 0;
