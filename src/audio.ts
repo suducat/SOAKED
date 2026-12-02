@@ -212,6 +212,10 @@ export class Sound {
       this.lastAmbient = now;
     }
     switch (e.kind) {
+      case "highlight":
+        this.drop(520, 880, 0.14, 0.19);
+        this.spray("wash", 0.16, 0.21, 1500, 3600);
+        break;
       case "skill-steam":
       case "steam-heal":
         this.spray("mist", 0.48, 0.57, 5500, 1550);

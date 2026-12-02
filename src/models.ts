@@ -14,6 +14,7 @@ import {
   SOURCES,
   TANKS,
   TEAMS,
+  WEAPON_STATIONS,
 } from "./config.ts";
 import parkSign from "../assets/park/sign.webp?url";
 import parkPlanter from "../assets/park/planter.webp?url";
@@ -1113,6 +1114,17 @@ export function makeArena(scene: T.Scene, lightWater = false) {
     );
   }
   for (const [i, b] of BASES.entries()) refillStation(g, b.x, b.z, i);
+  for (const [i, station] of WEAPON_STATIONS.entries()) {
+    const { x, z } = station;
+    box(g, 0x228cd6, x, .37, z, 1.65, .74, .95);
+    box(g, 0xfff8e5, x, .78, z, 1.94, .17, 1.16);
+    box(g, 0x5eddfb, x, 1.02, z - .35, 1.7, .45, .16);
+    box(g, TEAMS[i].color, x, .39, z + .49, 1.36, .12, .05);
+    for (const sign of [-1, 1]) {
+      box(g, 0xfdf7e5, x + .72 * sign, .43, z + .49, .13, .56, .07);
+      box(g, 0x1669a9, x + .45 * sign, .91, z, .51, .09, .24);
+    }
+  }
   for (const i of [0, 1]) tankHouse(g, i);
   for (const zone of DRY_ZONES) {
     const { x, z } = zone;

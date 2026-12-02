@@ -1,6 +1,7 @@
+import { packCapacity } from "./game.ts";
 import * as T from "three";
 import { createComic, warmComic } from "./comic-actor.ts";
-import { RULES, TEAMS } from "./config.ts";
+import { TEAMS } from "./config.ts";
 import type { Actor } from "./game.ts";
 import { ring } from "./models.ts";
 import { piece } from "./sculpt.ts";
@@ -172,5 +173,5 @@ export function poseAvatar(
       beam,
     );
   v.hit = Math.max(0, v.hit - dt * 4);
-  v.level.scale.y = 0.012 + (0.52 * a.pack) / RULES.packCapacity;
+  v.level.scale.y = 0.012 + (0.52 * a.pack) / Math.max(1, packCapacity(a));
 }

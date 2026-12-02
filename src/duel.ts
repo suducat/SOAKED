@@ -8,7 +8,7 @@ export const duelAvailable = !!endpoint && import.meta.env.MODE !== "offline";
 export class DuelLink {
   private socket: WebSocket;
   private heartbeat: number;
-  private lastPong = performance.now();
+  private missedHeartbeats = 0;
   private closed = false;
   seat: Team = 0;
   code = "";
@@ -31,13 +31,13 @@ export class DuelLink {
     this.socket.addEventListener("message", (event) => {
       if (this.closed) return;
       const data = JSON.parse(event.data) as ServerMessage;
+      this.missedHeartbeats = 0;
       if (data.type === "welcome") {
         this.code = data.code;
         this.seat = data.seat;
       } else if (data.type === "lobby") this.seats = data.seats;
       else if (data.type === "pong") {
-        this.lastPong = performance.now();
-        this.ping = Math.round(this.lastPong - data.sent);
+        this.ping = Math.round(performance.now() - data.sent);
       } else if (data.type === "ended") {
         fail();
         return;
@@ -45,7 +45,8 @@ export class DuelLink {
       receive(data, this);
     });
     this.heartbeat = window.setInterval(() => {
-      if (performance.now() - this.lastPong > 12_000) fail();
+      // Count actual timer callbacks so a stalled renderer cannot skip the grace period.
+      if (++this.missedHeartbeats > 6) fail();
       else this.send({ type: "ping", sent: performance.now() });
     }, 2_000);
   }
@@ -138,7 +139,7 @@ export class DuelSync {
       remaining: match.remaining,
       scores: match.scores,
       winner: match.winner,
-      actors: match.actors.map(({ gear, contributions, ...actor }) => actor),
+      actors: match.actors.map(({ gear, contributions, ownedWeapons, storedWater, ...actor }) => actor),
       shots: match.shots,
       beams: match.beams,
       zones: match.zones,

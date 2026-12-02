@@ -488,22 +488,15 @@ kbd {
 .score-pop {
   position: absolute;
   white-space: nowrap;
-  font-size: 1.75rem;
-  font-weight: 1000;
-  text-shadow: 0 2px 2px #095066;
-  animation: lift 0.92s ease-out both;
+  font-size: clamp(.68rem, 1.25vw, 1.02rem);
+  font-weight: 900;
+  text-shadow: 0 1px 2px #095066;
+  animation: lift .72s ease-out both;
 }
 @keyframes lift {
-  from {
-    transform: translate(-50%, -30%) scale(0.76);
-  }
-  20% {
-    transform: translate(-50%, -69%) scale(1.13);
-  }
-  to {
-    transform: translate(-50%, -170%);
-    opacity: 0;
-  }
+  from { opacity: 0; transform: translate(-50%, -55%); }
+  23%, 66% { opacity: .95; }
+  to { transform: translate(-50%, -118%); opacity: 0; }
 }
 .dialog,
 .overlay-stats {
@@ -1634,9 +1627,8 @@ body[data-mode="crew"] #overlay:not([hidden]) {
   font-style: italic;
   color: #fff1ab;
   text-shadow:
-    2px 3px #162448,
-    -1px 1px #162448,
-    1px -1px #162448;
+    1px 1px #162448,
+    -1px 0 #162448;
   -webkit-text-stroke: 0.012em #172340;
 }
 .result-portrait {

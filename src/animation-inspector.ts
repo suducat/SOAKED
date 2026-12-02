@@ -40,7 +40,7 @@ export function inspectAnimation(
     <label><input type="checkbox" name="range">受击体积（黄旧 / 青新）</label>
     <label><input type="checkbox" name="nozzle">视觉出水口</label>
     <label><input type="checkbox" name="rim" checked>白边</label>
-    <label>采样 <select name="sampling"><option value=".79">清晰</option><option value="1">旧采样</option><option value=".02">停用 Mip</option></select></label>
+    <label>采样 <select name="sampling"><option value=".63">清晰</option><option value="1">旧采样</option><option value=".02">停用 Mip</option></select></label>
     <div><button data-rehearsal="fall">测试倒地</button> <button data-rehearsal="return">测试回场</button></div>
     <pre></pre>`;
   panel.style.maxHeight = "68vh";

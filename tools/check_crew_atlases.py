@@ -57,6 +57,15 @@ def audit(actual=None):
         origin_x, origin_y = info.get("cellOrigin", [0, 0])
         if atlas.size != (width * columns, height * rows) or max(atlas.size) > 4096:
             errors.append(f"{name}: invalid dimensions {atlas.size}")
+        small_width, small_height = (width + 1) // 2, (height + 1) // 2
+        with Image.open(ART / f"{name}-startup.webp") as startup:
+            if startup.size != (columns * small_width, rows * small_height):
+                errors.append(f"{name}: invalid startup atlas dimensions {startup.size}")
+            alpha = startup.getchannel("A")
+            for index in range(len(pins)):
+                x, y = small_width * (index % columns), small_height * (index // columns)
+                if not alpha.crop((x, y, x + small_width, y + small_height)).getbbox():
+                    errors.append(f"{name}: empty startup sprite {index}")
         if (rows - 1) * columns >= len(pins) or len(pins) > rows * columns:
             errors.append(f"{name}: inconsistent cell count")
         digests, sizes, signs = [], [], []

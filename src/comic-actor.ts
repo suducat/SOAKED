@@ -21,7 +21,7 @@ import type { CrewReview } from "./crew-review.ts";
 import profiles from "../assets/characters/rendering.json";
 import type { GripFrame } from "./comic-grip.ts";
 
-const sampler = new T.TextureLoader();
+const characterSampling = .63;
 let multisampling = true;
 export function setComicMultisampling(enabled: boolean) { multisampling = enabled; }
 const reviews = new Map<CrewId, CrewReview>();
@@ -30,7 +30,7 @@ function warmReview(id: CrewId) {
   let pending = reviewPending.get(id);
   if (!pending) {
     pending = import("./crew-review.ts").then(async ({ loadCrewReview }) => {
-      const review = await loadCrewReview(sampler, id);
+      const review = await loadCrewReview(id);
       if (!review) throw new Error(`缺少角色图集 ${id}`);
       reviews.set(id, review);
     }).catch((error: unknown) => {
@@ -44,10 +44,19 @@ function warmReview(id: CrewId) {
 export async function prepareComic(id: CrewId) {
   try {
     await warmReview(id);
-  } catch {
-    await warmReview(id);
+  } catch (error) {
+    throw new Error(`${CREW[id].name}的动画加载失败，请重试。`, { cause: error });
   }
-  return reviews.get(id)!.texture;
+  return reviews.get(id)!.atlas.value;
+}
+
+export async function upgradeComic(id: CrewId, maxTextureSize: number, signal: AbortSignal) {
+  await warmReview(id);
+  const review = reviews.get(id)!;
+  if (signal.aborted || review.full || Math.max(review.cellSize[0] * review.columns, review.cellSize[1] * review.rows) > maxTextureSize)
+    return false;
+  const { upgradeCrewReview } = await import("./crew-review.ts");
+  return upgradeCrewReview(id, review, signal);
 }
 const geometry = new T.PlaneGeometry();
 const right = new T.Vector3();
@@ -221,14 +230,13 @@ type PreviewClip = {
 export function createComic(id: CrewId, root: T.Group, gear: Gear) {
   const reviewAtlas = reviews.get(id);
   if (!reviewAtlas) return;
-  const atlas = reviewAtlas.texture;
   const profile = profiles[id];
   const card = new T.Group();
   root.add(card);
   const make = () => {
     const material = new T.ShaderMaterial({
       uniforms: {
-        atlas: { value: atlas },
+        atlas: reviewAtlas.atlas,
         cell: { value: new T.Vector2() },
         grid: { value: new T.Vector2(reviewAtlas.columns, reviewAtlas.rows) },
         cellSize: { value: new T.Vector2(...reviewAtlas.cellSize) },
@@ -239,7 +247,7 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
         veil: { value: 0 },
         rimBoost: { value: 0 },
         rimEnabled: { value: 1 },
-        sampling: { value: 0.79 },
+        sampling: { value: characterSampling },
         highlight: { value: 0 },
         clockGlow: { value: 0 },
         timeEcho: { value: 0 },
@@ -264,18 +272,18 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
   sprite.name = "Crew cel";
   const palms = make();
   palms.name = "Crew palm occlusion";
-  const echoes = id === "overclock" ? Array.from({ length: 3 }, () => {
+  const echo = id === "overclock" ? (() => {
     const mesh = make();
     mesh.visible = false;
     mesh.material.transparent = true;
     mesh.material.depthWrite = false;
     mesh.material.alphaToCoverage = false;
     return { mesh, at: -Infinity, origin: new T.Vector3(), offset: new T.Vector3() };
-  }) : [];
+  })() : undefined;
   const dial = id === "overclock" ? new T.Mesh(watchFace, watchInk) : undefined;
   const dialFloor = dial ? new T.LineSegments(watchFloor, watchInk) : undefined;
   if (dial && dialFloor) card.add(dial, dialFloor);
-  let nextEcho = 0, echoAt = -Infinity, rewindAt = -Infinity, flashAt = -Infinity;
+  let rewindAt = -Infinity, flashAt = -Infinity;
   const wake = new ComicWake(root, profile.trail);
   const kit = mountComicKit(card);
   let muzzle: Pixel | undefined;
@@ -316,7 +324,7 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
     preview: null as PreviewClip | null,
     previewStep: null as number | null, previewPhase: null as number | null,
     period: 0, gun: false, actual: "", name: "", clock: "", fallback: "", interrupted: "", cycle: 0,
-    rim: true, sampling: .79,
+    rim: true, sampling: characterSampling,
   };
   const clock = new MotionClock();
   const overclockTravel = id === "overclock" ? new TravelFacing() : undefined;
@@ -361,6 +369,7 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
     inkX = 1,
     inkY = 1,
     refill = 0;
+  let spriteFrame = -1, spriteMirror = false;
   const setFrame = (
     mesh: typeof sprite,
     index: number,
@@ -433,7 +442,7 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
     dispose() {
       sprite.material.dispose();
       palms.material.dispose();
-      for (const echo of echoes) echo.mesh.material.dispose();
+      echo?.mesh.material.dispose();
       wake.dispose();
       ribbons?.dispose();
       shadowEcho?.material.dispose();
@@ -505,6 +514,7 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
         stride: RULES.baseSpeed,
         speedLimit: RULES.speedLimit * (id === "overclock" ? 1.6 : 1.2),
         minStridePeriod: id === "overclock" ? .56 : .43,
+        gaitFrames: id === "overclock" ? 8 : undefined,
       });
       age += dt;
       celebrate = Math.max(0, celebrate - dt);
@@ -560,10 +570,13 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
       const moveY = id === "overclock" ? projectedY / Math.max(.1, Math.hypot(up.x, up.z)) : projectedY;
       if (inMatch && dt > 0) {
         direction = facing(sx, sy, direction);
+        const starting = clock.base === "start";
         const nextTravel = moving
-          ? overclockTravel?.update(moveX, moveY, travelDirection, dt) ?? facing(moveX, moveY, travelDirection)
+          ? overclockTravel?.update(moveX, moveY, travelDirection, dt, starting && clock.age === 0) ??
+            facing(moveX, moveY, travelDirection)
           : travelDirection;
-        turn.update(dt, travelDirection, nextTravel, moving && !aiming && !a.fill && !a.swap && !cast);
+        turn.update(dt, travelDirection, nextTravel, moving && !(overclockTravel && starting) &&
+          !aiming && !a.fill && !a.swap && !cast);
         travelDirection = nextTravel;
       }
       const next = actionOf({
@@ -690,7 +703,11 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
           (candidate && moving ? 0 : Math.max(-0.11, Math.min(0.11, -rotation * 0.12))),
         dt,
       );
-      setFrame(sprite, shownFrame);
+      if (shownFrame !== spriteFrame || flip !== spriteMirror) {
+        setFrame(sprite, shownFrame);
+        spriteFrame = shownFrame;
+        spriteMirror = flip;
+      }
       if (import.meta.env.DEV) {
         debugPose.equipment = equipment;
         debugPose.state = base;
@@ -771,29 +788,29 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
         }
         if (dialFloor.visible) dialFloor.rotation.y = reduced ? 0 : age * (watch?.node ? -3.8 : 1.2);
       }
-      if (echoes.length) {
-        const rewinding = age - rewindAt < .22 && age - rewindAt > 0;
-        const trail = !a.out && !reduced && (rewinding || (!!watch?.action && clock.speed > 2.5));
-        const remember = trail || !!watch?.node && watch.node.until - (matchTime ?? 0) < .24;
-        if (remember && !rewinding && age >= echoAt) {
-          const echo = echoes[nextEcho++ % echoes.length]!;
-          echoAt = age + .047;
+      const timeMovement = watch?.action === "run" || watch?.action === "slide";
+      if (echo) {
+        const rewindAge = age - rewindAt;
+        const rewinding = rewindAge > 0 && rewindAge < .19;
+        const trail = !a.out && !reduced && timeMovement && clock.speed > 4;
+        const nearRewind = Boolean(watch?.node && watch.node.until - (matchTime ?? 0) < .16);
+        const echoAge = age - echo.at;
+        echo.mesh.visible = !a.out && !reduced && (trail || rewinding) && echoAge < .21;
+        if (echo.mesh.visible) {
+          echo.mesh.position.copy(echo.origin).sub(root.position);
+          if (rewinding) echo.mesh.position.multiplyScalar(1 - rewindAge * 4);
+          echo.mesh.position.add(echo.offset);
+          const fadeAge = rewinding ? rewindAge : echoAge;
+          echo.mesh.material.uniforms.timeEcho.value = Math.max(.01, .29 * (1 - fadeAge / .22));
+        }
+        // Refresh the trail only after drawing its previous snapshot.
+        if (!rewinding && (trail || nearRewind) && echoAge >= .095) {
           echo.at = age;
           echo.origin.copy(root.position);
-          echo.offset.copy(sprite.position).addScaledVector(normal, -.07);
+          echo.offset.copy(sprite.position).addScaledVector(normal, -.06);
           echo.mesh.quaternion.copy(sprite.quaternion);
           echo.mesh.scale.copy(sprite.scale);
           setFrame(echo.mesh, shownFrame);
-        }
-        for (const echo of echoes) {
-          const life = (age - echo.at) / .21;
-          echo.mesh.visible = trail && life > .16 && life < 1;
-          if (echo.mesh.visible) {
-            echo.mesh.position.copy(echo.origin).sub(root.position);
-            if (rewinding) echo.mesh.position.multiplyScalar(Math.max(.14, 1 - (age - rewindAt) * 3.5));
-            echo.mesh.position.add(echo.offset);
-            echo.mesh.material.uniforms.timeEcho.value = (1 - life) * .80;
-          }
         }
       }
       uniforms.rimBoost.value = Math.max(timeGlow * .88, 1 - T.MathUtils.smoothstep(since, 0.64, 1.1));
@@ -880,7 +897,7 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
         root.position,
         camera,
         clock.speed,
-        !a.out && ((moving && (burst || reviveReady || passive > 0.46)) || (!!watch?.action && clock.speed > 2)),
+        !a.out && ((moving && (burst || reviveReady || passive > 0.46)) || (timeMovement && clock.speed > 4)),
         reduced,
       );
       if (ribbons) {

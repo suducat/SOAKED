@@ -248,6 +248,7 @@ export class Effects {
   private waterTime = 0;
   private transform = new T.Object3D();
   private readonly drops = movingWater();
+  private readonly shotBounds = new T.Sphere();
   private accents: Accent[];
   private cursor = 0;
   private streams: {
@@ -542,6 +543,7 @@ export class Effects {
   render(
     dt: number,
     match: Match | null,
+    frustum: T.Frustum,
     blend = 1,
     nozzles: (T.Vector3 | undefined)[] = [],
     outlets?: ReadonlyMap<number, T.Vector3>,
@@ -654,20 +656,20 @@ export class Effects {
         radius *
         (shot.kind === "hose" ? 6.5 : fast ? 7.1 : 6.0) *
         T.MathUtils.lerp(1.13, 0.72, fall);
-      const o = this.transform;
-      o.position.set(
+      const width = radius * (shot.kind === "electric" ? 0.66 : 1) *
+        T.MathUtils.lerp(1.25, 1.75, fall);
+      const bounds = this.shotBounds;
+      bounds.center.set(
         visualX - vx * length * 0.41,
         T.MathUtils.lerp(Y, nozzle?.y ?? Y, join) * (1 - fall) + 0.23 * fall,
         visualZ - vz * length * 0.41,
       );
+      bounds.radius = Math.hypot(length, width) * .5 + .1;
+      if (!frustum.intersectsSphere(bounds)) continue;
+      const o = this.transform;
+      o.position.copy(bounds.center);
       o.rotation.y = -angle;
-      o.scale.set(
-        length,
-        1,
-        radius *
-          (shot.kind === "electric" ? 0.66 : 1) *
-          T.MathUtils.lerp(1.25, 1.75, fall),
-      );
+      o.scale.set(length, 1, width);
       o.updateMatrix();
       mesh.setMatrixAt(index, o.matrix);
       motion.setXYZW(
@@ -681,6 +683,8 @@ export class Effects {
     }
     mesh.count = index;
     if (index) {
+      mesh.instanceMatrix.addUpdateRange(0, index * mesh.instanceMatrix.itemSize);
+      motion.addUpdateRange(0, index * motion.itemSize);
       mesh.instanceMatrix.needsUpdate = true;
       motion.needsUpdate = true;
     }

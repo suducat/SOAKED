@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CREW, RULES as R, TANKS, WEAPONS } from "../src/config.ts";
+import { CREW, ECONOMY, RULES as R, TANKS, WEAPONS } from "../src/config.ts";
 import { DUEL_SECONDS, Match, neutral, shotFalloff } from "../src/game.ts";
 
 const dt = 1 / 60;
@@ -107,7 +107,7 @@ test("正式 4V4 出局扣款按 4% 向下取整、上限 4，并转给击出者
     b.skill.aliveSince = -CREW.shadow.reviveAfter;
     m.step(dt, { ...neutral, press: true, aim: b });
     assert.equal(b.coins, balance - loss);
-    assert.equal(m.player.coins, R.resetCoins + loss);
+    assert.equal(m.player.coins, ECONOMY.knockout + loss);
     assert.equal(b.out, 0);
   }
 });
