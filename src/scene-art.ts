@@ -7,7 +7,7 @@ const artworks = import.meta.glob<string>("../assets/scenes/*.webp", {
 });
 
 export function sceneArt(key: "lobby" | CrewId) {
-  return artworks[`../assets/scenes/${key}.webp`]!;
+  return artworks[`../assets/scenes/${key === "lobby" ? "lobby-seven" : key}.webp`]!;
 }
 
 export function scenePortrait(id: CrewId) {

@@ -3,6 +3,8 @@ import { createLoadingScene, type LoadingStep } from "./loading-scene.ts";
 import { scenePortrait as crewPortrait } from "./scene-art.ts";
 import { equipmentImage } from "./equipment-image.ts";
 import "./style.css";
+import "./recovered-front.css";
+import { guideScene } from "./guide.ts";
 import {
   BASES,
   CREW,
@@ -145,8 +147,10 @@ let mode:
   | "shop"
   | "pause"
   | "guide"
+  | "lab"
   | "settings"
   | "result" = "menu";
+let guideChapter = 0;
 let settingsBack: "menu" | "pause" = "menu";
 let board = false,
   notice = "",
@@ -234,7 +238,7 @@ function go(next: typeof mode) {
     mode === "menu" ||
     mode === "duel" ||
     mode === "crew" ||
-    mode === "guide" ||
+    (mode === "guide" || mode === "lab") ||
     (mode === "settings" && !match);
   reticle.hidden = mode !== "play";
   paintOverlay();
@@ -499,6 +503,10 @@ function paintOverlay() {
     return;
   }
   if (mode === "guide") {
+    overlay.innerHTML = guideScene(guideChapter);
+    return;
+  }
+  if (mode === "lab") {
     overlay.innerHTML = `<section class="dialog guide"><div class="dialog-top"><h1>装备图鉴</h1>${btn("返回", "menu", "plain")}</div>
       <p>向对方水箱注水。浅水只为手动及蓄力水枪的备用弹夹缓慢蓄水；其他容器请到水源按 R。</p>
       ${Object.entries(WEAPONS)
@@ -1143,7 +1151,18 @@ overlay.addEventListener("click", (e) => {
       mainMenu();
       break;
     case "guide":
+      guideChapter = 0;
       go("guide");
+      break;
+    case "guide-chapter":
+      if (mode === "guide") {
+        guideChapter = Number(b.dataset.id);
+        paintOverlay();
+        overlay.querySelector<HTMLButtonElement>('.guide-sidebar button[aria-pressed="true"]')?.focus();
+      }
+      break;
+    case "lab":
+      go("lab");
       break;
     case "settings":
       settingsBack = mode === "pause" ? "pause" : "menu";
@@ -1212,7 +1231,7 @@ window.addEventListener("keydown", (e) => {
     if (mode === "play") go("pause");
     else if (mode === "pause") go("play");
     else if (mode === "settings") go(settingsBack);
-    else if (mode === "guide" || mode === "duel" || mode === "crew" || mode === "loading")
+    else if (mode === "guide" || mode === "lab" || mode === "duel" || mode === "crew" || mode === "loading")
       mainMenu();
     return;
   }
