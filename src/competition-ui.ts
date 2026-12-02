@@ -1,4 +1,4 @@
-import { WEAPON_PRICES, skillLevel, weaponBenefit, weaponLevel, type GrowthLevel } from "./growth.ts";
+import { SKILL_PRICES, WEAPON_PRICES, skillBenefit, skillLevel, weaponBenefit, weaponLevel, type GrowthLevel } from "./growth.ts";
 import { CREW, CREW_IDS, ECONOMY, GADGETS, GEAR, GEAR_IDS, RULES as R, TEAMS, WEAPONS, gearBenefit, type Gadget, type Gear, type Weapon } from "./config.ts";
 import { cardArt } from "./card-art.ts";
 import { equipmentImage } from "./equipment-image.ts";
@@ -115,7 +115,11 @@ export function guideScene(chapter: number) {
     () => `<div class="guide-crew">${CREW_IDS.map(id => {
       const member = CREW[id];
       return `<article><header><img src="${scenePortrait(id)}" alt=""><b>${member.name}</b></header>
-        <p><strong>${member.active}</strong> · ${member.detail}</p><p><strong>${member.passive}</strong> · ${member.trait}</p></article>`;
+        <p><strong>${member.active}</strong> · ${member.detail}</p><p><strong>${member.passive}</strong> · ${member.trait}</p>
+        <details class="skill-growth"><summary>等级数值</summary>
+          ${([1, 2, 3] as GrowthLevel[]).map(level =>
+            `<span data-level="${level}"><b>LV.${level}</b> 主动 ${skillBenefit(id, "active", level)}<br>被动 ${skillBenefit(id, "passive", level)}</span>`).join("")}
+        </details></article>`;
     }).join("")}</div>`,
     () => `<div class="guide-coins">
       ${(["coat", "pack", "goggles"] as const).map(gear => {
@@ -124,7 +128,8 @@ export function guideScene(chapter: number) {
       }).join("")}
       </div>${guideCards([
         ["◆", "获取水花币", `起始 ${ECONOMY.startCoins} 币，出局对手 +${ECONOMY.knockout}，每累计 ${ECONOMY.tankPerCoin} 点注水 +1。高光另有奖励。被对手击倒时转移余额的 ${ECONOMY.transferRate * 100}%，向下取整，最多 ${ECONOMY.transferCap} 币。`],
-        ["▤", "随机三卡", "轮间购买水具、道具或下一级装备。买下卡牌后该卡槽会补入新卡。每轮可免费全刷一次。"],
+        ["▤", "随机三卡", "角色成长、水具成长及随机商品各占一个位置。买下卡牌后该卡槽会补入新卡，每轮可免费全刷一次。"],
+        ["✧", "技能与水具升级", `主动和被动各花 ${SKILL_PRICES[0]} / ${SKILL_PRICES[1]} 币升级。每把已解锁水具各花 ${WEAPON_PRICES[0]} / ${WEAPON_PRICES[1]} 币升级。`],
         ["◇", "基地武器台", `靠近己方武器台按 F 或触屏按钮，免费切换已解锁水具。换枪保留储水，共享 ${ECONOMY.weaponCooldown} 秒冷却。`],
       ])}`,
     () => guideCards([

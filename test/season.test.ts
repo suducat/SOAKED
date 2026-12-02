@@ -16,6 +16,7 @@ type MatchInternals = {
   startBurst(actor: Actor): void;
   botPlan(actor: Actor): { dest: Point; target: number; mode: string };
   bot(actor: Actor): Input;
+  botContestsSupply(actor: Actor): boolean;
 };
 const internals = (m: Match) => m as unknown as MatchInternals;
 
@@ -263,4 +264,18 @@ test("三级深水脉冲的湿透倍率对每次水束结算只应用一次", ()
     return b.wet;
   };
   near(beamWet(true), beamWet(false) * 1.15);
+});
+
+
+test("补给临近消失时，经济增益改变 AI 对剩余争夺窗口的判断", () => {
+  const contests = (boost: number) => {
+    const m = new Match(false, () => .5, false, "steam");
+    const a = m.actors[1];
+    for (const ally of m.actors) if (ally !== a) ally.out = 20;
+    Object.assign(a, { x: -6, z: SUPPLY.z });
+    m.supply = { x: SUPPLY.x, z: SUPPLY.z, durability: SUPPLY.durability, until: 2.2, boost: [boost, 0] };
+    return internals(m).botContestsSupply(a);
+  };
+  assert.equal(contests(0), false);
+  assert.equal(contests(.3), true);
 });

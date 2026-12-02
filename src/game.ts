@@ -2164,9 +2164,19 @@ export class Match {
       this.supplyBot[a.team] = -1;
       for (const ally of this.actors) {
         if (ally.team !== a.team || this.human(ally) || ally.out || this.defense[a.team].has(ally.id) ||
-            ally.wet >= R.botWetRetreatAt || total(ally) < weaponStats(ally).costWater * 3) continue;
-        const penalty = distance(ally, box) + ally.wet * .13 -
-          (1 - tankEfficiency(tankLoad(ally.resistance, this.time))) * 9 - box.boost[a.team] * 12 -
+            ally.wet >= R.botWetRetreatAt) continue;
+        const weapon = weaponStats(ally);
+        if (total(ally) < weapon.costWater * 3) continue;
+        const gap = distance(ally, box);
+        const travel = Math.max(0, gap - weapon.reach * .7) / R.baseSpeed;
+        // Interest drops as the window closes. Allies can let another player
+        // finish the crate, so estimate a share of its current durability.
+        const output = WEAPONS[ally.weapon].wet * (1 + box.boost[a.team]) /
+          Math.max(weapon.interval, DIFFICULTY[this.difficulty].decision);
+        const commitment = travel + Math.max(.5, box.durability * .45 / output);
+        if (this.time + commitment >= box.until) continue;
+        const penalty = gap + ally.wet * .13 -
+          (1 - tankEfficiency(tankLoad(ally.resistance, this.time))) * 9 -
           (this.botPlans.get(ally.id)?.mode === "supply" ? 4 : 0);
         if (penalty < best) { best = penalty; this.supplyBot[a.team] = ally.id; }
       }
