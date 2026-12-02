@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SOAKED! 局域网测试</title>
+<style>
+body{max-width:48rem;margin:2rem auto;padding:0 1rem;font:16px/1.6 system-ui;color:#15354a;background:#edfaff}
+textarea{display:block;width:100%;box-sizing:border-box;font:12px monospace}
+button,select{font:inherit;margin:.25rem .25rem .25rem 0;padding:.25rem .55rem}
+pre{white-space:pre-wrap;background:white;padding:1rem}
+</style>
+<h1>SOAKED! 局域网测试</h1>
+<p>先把本页保存到两台设备。关闭 VPN 并连同一局域网后，在浏览器打开本地 HTML。连接信息只发给对方。</p>
+<ol>
+<li>设备 A 点「生成邀请」，将下方生成的文字发给 B。</li>
+<li>B 粘贴邀请并点「生成应答」，把生成的文字发回 A。</li>
+<li>A 粘贴应答并点「接受应答」。两边显示已连接后，每次由一台设备发起测试。</li>
+</ol>
+<button id="offer">生成邀请</button><button id="answer">生成应答</button><button id="accept">接受应答</button>
+<button id="reset">重置连接</button>
+<label>对方的连接信息<textarea id="remote" rows="3"></textarea></label>
+<label>本机生成的连接信息<textarea id="local" rows="3" readonly></textarea></label>
+<p id="status" role="status">待连接</p>
+<label>消息大小 <select id="size"><option>512</option><option selected>2048</option><option>4096</option><option>8192</option></select> 字节</label>
+<button id="run" disabled>开始测试 · 30 秒 × 25 Hz</button>
+<pre id="result" aria-live="polite">等待测试</pre>
+<script>
+const $ = id => document.getElementById(id);
+const status = $('status'), result = $('result');
+const PERIOD = 40, COUNT = 750;
+let pc, live, control, run, incoming, timer, finishTimer;
+const log = message => { result.textContent += '\n' + message; };
+function state() {
+  const open = live?.readyState === 'open' && control?.readyState === 'open';
+  status.textContent = open ? '已连接' : (pc?.iceConnectionState ?? '待连接');
+  $('run').disabled = !open || !!run;
+}
+function reset() {
+  clearTimeout(timer); clearTimeout(finishTimer);
+  pc?.close();
+  pc = live = control = run = incoming = undefined;
+  $('local').value = $('remote').value = '';
+  state();
+}
+function connection() {
+  if (pc) return pc;
+  pc = new RTCPeerConnection({ iceServers: [] });
+  pc.oniceconnectionstatechange = state;
+  pc.ondatachannel = ({channel}) => bind(channel);
+  return pc;
+}
+function bind(ch) {
+  ch.onopen = ch.onclose = state;
+  if (ch.label === 'live') {
+    live = ch;
+    ch.binaryType = 'arraybuffer';
+    ch.onmessage = ({data}) => {
+      if (!(data instanceof ArrayBuffer) || data.byteLength < 12) return;
+      const view = new DataView(data), id = view.getUint32(0), seq = view.getUint32(4), echo = view.getUint32(8);
+      if (echo) {
+        if (run?.id !== id || !run.sent.has(seq) || run.echo.has(seq)) return;
+        run.echo.add(seq);
+        run.rtt.push(performance.now() - run.sent.get(seq));
+      } else {
+        if (!incoming || incoming.id !== id) incoming = {id, seen:new Set(), first:0, last:0, jitter:0};
+        if (incoming.seen.has(seq)) return;
+        const now = performance.now();
+        if (!incoming.seen.size) incoming.first = now;
+        else incoming.jitter += Math.abs(now - incoming.last - PERIOD);
+        incoming.last = now;
+        incoming.seen.add(seq);
+        if (ch.bufferedAmount < 32_768) {
+          view.setUint32(8, 1);
+          ch.send(data);
+        }
+      }
+    };
+  } else if (ch.label === 'report') {
+    control = ch;
+    ch.onmessage = ({data}) => {
+      const msg = JSON.parse(data);
+      if (msg.report && run?.id === msg.id) {
+        clearTimeout(finishTimer);
+        finish(msg);
+      } else if (msg.query && live?.readyState === 'open') {
+        const stats = incoming?.id === msg.id ? incoming : undefined;
+        ch.send(JSON.stringify({report:true,id:msg.id,seen:stats?.seen.size ?? 0,
+          duration:stats ? stats.last-stats.first : 0,jitter:stats?.jitter ?? 0}));
+      }
+    };
+  }
+}
+async function share() {
+  const active = pc;
+  if (active.iceGatheringState !== 'complete') await new Promise((resolve,reject) => {
+    const changed = () => { if (active.iceGatheringState === 'complete') { cleanup(); resolve(); } };
+    const timeout = setTimeout(() => { cleanup(); reject(Error('ICE 收集超时，请重置后重试。')); }, 12000);
+    function cleanup() { clearTimeout(timeout); active.removeEventListener('icegatheringstatechange',changed); }
+    active.addEventListener('icegatheringstatechange',changed);
+  });
+  $('local').value = JSON.stringify(active.localDescription);
+  $('local').select();
+}
+function remote(type) {
+  const value = JSON.parse($('remote').value);
+  if (value.type !== type || typeof value.sdp !== 'string') throw Error('请粘贴完整的' + (type === 'offer' ? '邀请' : '应答'));
+  return value;
+}
+function button(id, handler) {
+  $(id).onclick = async () => { try { await handler(); } catch (e) { log(e.message); } };
+}
+button('offer', async () => {
+  if (pc) throw Error('请先重置连接');
+  const peer = connection();
+  bind(peer.createDataChannel('live',{ordered:false,maxRetransmits:0}));
+  bind(peer.createDataChannel('report'));
+  await peer.setLocalDescription(await peer.createOffer());
+  await share();
+});
+button('answer', async () => {
+  const invitation = remote('offer');
+  if (pc) throw Error('请先重置连接');
+  const peer = connection();
+  await peer.setRemoteDescription(invitation);
+  await peer.setLocalDescription(await peer.createAnswer());
+  await share();
+});
+button('accept', () => pc.setRemoteDescription(remote('answer')));
+button('reset', reset);
+async function finish(report) {
+  const r = run;
+  run = undefined;
+  state();
+  const times = [...r.rtt].sort((a,b)=>a-b);
+  const percentile = p => times.length ? times[Math.floor((times.length-1)*p)].toFixed(1) : '—';
+  const loss = n => r.sent.size ? (100*(r.sent.size-n)/r.sent.size).toFixed(2)+'%' : '—';
+  const jitter = r.rtt.slice(1).reduce((sum,n,i)=>sum+Math.abs(n-r.rtt[i]),0);
+  result.textContent = [
+    r.size+' B × 25 Hz，发送 '+r.sent.size+'/'+COUNT+'，发端主动跳过 '+r.skip,
+    '负载回显 RTT P50 / P95 / 最大 '+percentile(.5)+' / '+percentile(.95)+' / '+percentile(1)+' ms',
+    'RTT 抖动（相邻差均值） '+(times.length>1 ? (jitter/(times.length-1)).toFixed(1) : '—')+' ms',
+    '往返未回显 '+loss(r.echo.size)+'，包含两方向及对端回显拥塞',
+    report ? '对端收到 '+report.seen+'，单向未到达 '+loss(report.seen) : '未收到对端统计',
+    report?.duration>0 ? '对端接收频率 '+((report.seen-1)*1000/report.duration).toFixed(1)+' Hz，到达间隔偏差 '+(report.jitter/(report.seen-1)).toFixed(1)+' ms' : '',
+  ].filter(Boolean).join('\n');
+  try {
+    const stats = await pc.getStats();
+    const transport = [...stats.values()].find(x=>x.type==='transport' && x.selectedCandidatePairId);
+    const pair = stats.get(transport?.selectedCandidatePairId);
+    const a = stats.get(pair?.localCandidateId), b = stats.get(pair?.remoteCandidateId);
+    if (a && b) log('ICE '+a.candidateType+' → '+b.candidateType+' / '+a.protocol);
+  } catch {}
+}
+button('run', () => {
+  const start = performance.now(), size = Number($('size').value);
+  const r = run = {id:crypto.getRandomValues(new Uint32Array(1))[0],size,sent:new Map(),echo:new Set(),rtt:[],skip:0};
+  const payload = new ArrayBuffer(size), view = new DataView(payload);
+  crypto.getRandomValues(new Uint8Array(payload));
+  view.setUint32(0,r.id); view.setUint32(8,0);
+  result.textContent = '测试进行中，请保持两个页面在前台。';
+  state();
+  let seq = 0;
+  const tick = () => {
+    if (seq === COUNT) {
+      timer = setTimeout(() => {
+        if (control.readyState === 'open') control.send(JSON.stringify({query:true,id:r.id}));
+        finishTimer = setTimeout(()=>finish(),3000);
+      },1500);
+      return;
+    }
+    const now = performance.now(), index = Math.min(COUNT-1,Math.max(seq,Math.floor((now-start)/PERIOD)));
+    r.skip += index-seq;
+    seq = index;
+    if (live.readyState==='open' && live.bufferedAmount<32_768) {
+      view.setUint32(4,seq);
+      live.send(payload);
+      r.sent.set(seq,now);
+    } else r.skip++;
+    seq++;
+    timer = setTimeout(tick,Math.max(0,start+seq*PERIOD-performance.now()));
+  };
+  tick();
+});
+</script>
+</html>
