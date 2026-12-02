@@ -4,6 +4,7 @@ import { CREW, CREW_IDS, WEAPONS, type CrewId, type Weapon } from "./config.ts";
 import { equipmentImage } from "./equipment-image.ts";
 import { newLobbyArt, rosterArt, sceneArt } from "./scene-art.ts";
 import "./front-scenes.css";
+import { skillCopy } from "./skill-copy.ts";
 
 const palette: Record<CrewId, [string, string]> = {
   steam: ["#ffa454", "#ffe298"],
@@ -22,20 +23,21 @@ const menuIcons = {
 const logo = '<span class="front-logo" aria-label="SOAKED!">SOAKED<span>!</span></span>';
 const selectionArt = new Map<CrewId, { image: HTMLImageElement; ready: Promise<void> }>();
 const artwork = (id: "lobby" | CrewId) =>
-  `<img class="front-art" data-scene="${id}" ${id === "lobby" && newLobbyArt ? "data-new-lobby" : ""} src="${sceneArt(id)}" alt="" width="1672" height="941" draggable="false">`;
+  `<img class="front-art" data-scene="${id}" ${id === "lobby" && newLobbyArt ? "data-new-lobby" : ""} src="${sceneArt(id)}" decoding="async" alt="" width="1672" height="941" draggable="false">`;
 
 export function lobbyScene(online = true) {
   const nav = (id: keyof typeof menuIcons, text: string) =>
     `<button type="button" class="${id === "start" ? "front-launch" : "front-link"}" data-action="${id}"><i aria-hidden="true">${menuIcons[id]}</i><span>${text}</span></button>`;
   return `<section class="front-screen front-lobby">
     <div class="front-artwork lobby-artwork" aria-hidden="true">${artwork("lobby")}</div>
+    <div class="summer-drops" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
     <div class="lobby-settings">${nav("settings", "设置")}</div>
     <main class="front-navigation">
       <h1>${logo}</h1>
       <p class="front-subtitle">水箱大战 4V4</p>
       <nav aria-label="游戏菜单">
         ${nav("start", "开始比赛")}
-        ${online ? nav("duel", "好友单挑") : ""}
+        ${online ? nav("duel", "好友联机") : ""}
         ${nav("training", "训练场")}
         ${nav("guide", "玩法向导")}
         ${nav("lab", "装备图鉴")}
@@ -73,8 +75,8 @@ function skillDetails(id: CrewId) {
     <h2>${member.name}</h2>
     <p class="front-role">${member.role}</p>
     <dl class="front-skills">
-      <div><dt><i aria-hidden="true">${member.icon}</i> ${member.active} <small>主动 · 右键</small></dt><dd>${member.detail}${growth("active")}</dd></div>
-      <div><dt><i aria-hidden="true">◇</i> ${member.passive} <small>被动</small></dt><dd>${member.trait}${growth("passive")}</dd></div>
+      <div><dt><i aria-hidden="true">${member.icon}</i> ${member.active} <small>主动 · 右键</small></dt><dd>${skillCopy[id].active}${growth("active")}</dd></div>
+      <div><dt><i aria-hidden="true">◇</i> ${member.passive} <small>被动</small></dt><dd>${skillCopy[id].passive}${growth("passive")}</dd></div>
     </dl>
   </div>`;
 }
@@ -108,65 +110,77 @@ export function loadoutScene(member: CrewId, weapon: Weapon, training: boolean) 
   </section>`;
 }
 
+const artLimit = 4;
+type SelectionArt = { image: HTMLImageElement; ready: Promise<void> };
+let artworkQueue: Promise<unknown> = Promise.resolve();
+
+function rememberArtwork(id: CrewId, image: HTMLImageElement): SelectionArt {
+  image.decoding = "async";
+  const ready = image.decode();
+  const artwork = { image, ready };
+  selectionArt.set(id, artwork);
+  while (selectionArt.size > artLimit) selectionArt.delete(selectionArt.keys().next().value!);
+  void ready.catch(() => {
+    if (selectionArt.get(id) === artwork) selectionArt.delete(id);
+  });
+  return artwork;
+}
+
+function selectionImage(id: CrewId) {
+  const cached = selectionArt.get(id);
+  if (cached) {
+    selectionArt.delete(id);
+    selectionArt.set(id, cached);
+    return cached;
+  }
+  const image = new Image(1672, 941);
+  image.alt = "";
+  image.draggable = false;
+  image.className = "front-art";
+  image.dataset.scene = id;
+  image.src = sceneArt(id);
+  return rememberArtwork(id, image);
+}
+
+export function preloadSelectionArtwork(overlay: HTMLElement, id: CrewId) {
+  const screen = overlay.querySelector<HTMLElement>(".front-loadout");
+  const initial = screen?.querySelector<HTMLImageElement>(".front-art");
+  if (!screen || !initial) return;
+  if (!selectionArt.has(id)) rememberArtwork(id, initial);
+  const prepare = () => {
+    if (!screen.isConnected || screen.dataset.requestedMember) return;
+    const nearby = CREW_IDS[(CREW_IDS.indexOf(id) + 1) % CREW_IDS.length];
+    artworkQueue = artworkQueue.then(() => {
+      if (screen.isConnected && !screen.dataset.requestedMember)
+        return selectionImage(nearby).ready.catch(() => {});
+    });
+  };
+  if ("requestIdleCallback" in window) window.requestIdleCallback(prepare);
+  else setTimeout(prepare, 200);
+}
+
 export function switchLoadoutMember(overlay: HTMLElement, id: CrewId) {
   const screen = overlay.querySelector<HTMLElement>(".front-loadout");
   if (!screen) return;
   screen.dataset.requestedMember = id;
-  const confirm = screen.querySelector<HTMLButtonElement>("[data-action=crew-confirm]")!;
-  confirm.disabled = true;
+  for (const option of screen.querySelectorAll<HTMLButtonElement>("[data-action=crew-member]"))
+    option.setAttribute("aria-pressed", String(option.dataset.id === id));
+  const [accent, light] = palette[id];
+  screen.style.setProperty("--crew-accent", accent);
+  screen.style.setProperty("--crew-light", light);
+  screen.dataset.member = id;
+  screen.querySelector(".front-details")!.innerHTML = skillDetails(id);
 
   const scene = screen.querySelector<HTMLElement>(".front-artwork")!;
-  if (scene.lastElementChild?.getAttribute("data-scene") === id) {
-    confirm.disabled = false;
-    return;
-  }
-  let art = selectionArt.get(id);
-  if (!art) {
-    const image = new Image(1672, 941);
-    image.alt = "";
-    image.draggable = false;
-    image.className = "front-art";
-    image.dataset.scene = id;
-    image.src = sceneArt(id);
-    const ready = image.decode();
-    art = { image, ready };
-    selectionArt.set(id, art);
-  }
-  const { image: next, ready } = art;
-  const complete = () => {
-    if (!screen.isConnected || screen.dataset.requestedMember !== id) return;
-    confirm.disabled = false;
-    for (const option of screen.querySelectorAll<HTMLButtonElement>("[data-action=crew-member]"))
-      option.setAttribute("aria-pressed", String(option.dataset.id === id));
-    const [accent, light] = palette[id];
-    screen.style.setProperty("--crew-accent", accent);
-    screen.style.setProperty("--crew-light", light);
-    screen.dataset.member = id;
-    screen.querySelector(".front-details")!.innerHTML = skillDetails(id);
-    if (scene.lastElementChild?.getAttribute("data-scene") === id) return;
-    while (scene.children.length > 1) {
-      // A quick A → B → A may already have this exact element in the DOM.
-      const oldest = scene.firstElementChild!;
-      oldest.remove();
-    }
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      scene.replaceChildren(next);
-      return;
-    }
-    const prior = scene.lastElementChild;
-    scene.append(next);
-    const reveal = next.animate([{ opacity: 0 }, { opacity: 1 }], {
-      duration: 185,
-      easing: "ease-out",
-    });
-    void reveal.finished.then(() => {
-      if (scene.lastElementChild === next) prior?.remove();
-    }, () => {});
-  };
-  void ready.then(complete, () => {
-    if (!screen.isConnected || screen.dataset.requestedMember !== id) return;
-    selectionArt.delete(id);
-    screen.dataset.requestedMember = screen.dataset.member;
-    confirm.disabled = false;
+  const current = () => screen.isConnected && screen.dataset.requestedMember === id;
+  artworkQueue = artworkQueue.then(async () => {
+    if (!current() || scene.firstElementChild?.getAttribute("data-scene") === id) return;
+    const art = selectionImage(id);
+    try { await art.ready; } catch { return; }
+    if (!current()) return;
+    art.image.getAnimations().forEach(animation => animation.cancel());
+    scene.replaceChildren(art.image);
+    if (document.body.dataset.dynamic === "true" && !matchMedia("(prefers-reduced-motion: reduce)").matches)
+      art.image.animate([{ opacity: .8 }, { opacity: 1 }], { duration: 125, easing: "ease-out" });
   });
 }

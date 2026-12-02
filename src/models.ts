@@ -853,31 +853,33 @@ function exterior(g: T.Object3D) {
     back.rotation.x = 0.68;
   }
 }
-const parkStickers = new Map<string, T.SpriteMaterial>();
-function parkSticker(
-  g: T.Object3D,
-  url: string,
-  x: number,
-  z: number,
-  width: number,
-  height: number,
-) {
-  let ink = parkStickers.get(url);
-  if (!ink) {
-    const map = arenaTexture(url);
-    ink = new T.SpriteMaterial({
-      map,
-      alphaTest: 0.4,
-      transparent: false,
-      toneMapped: false,
-    });
-    parkStickers.set(url, ink);
+const stickerGeometry = new T.PlaneGeometry();
+type Sticker = readonly [x: number, z: number, width: number, height: number];
+
+function parkStickers(g: T.Object3D, url: string, entries: Sticker[]) {
+  const material = new T.MeshBasicMaterial({
+    map: arenaTexture(url), alphaTest: 0.4, toneMapped: false,
+    side: T.DoubleSide,
+  });
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader.replace("#include <project_vertex>", `
+      vec4 mvPosition = modelViewMatrix * instanceMatrix[3];
+      mvPosition.xy += (transformed.xy + vec2(0., .4)) * vec2(instanceMatrix[0].x, instanceMatrix[1].y);
+      gl_Position = projectionMatrix * mvPosition;
+    `);
+  };
+  const batch = new T.InstancedMesh(stickerGeometry, material, entries.length);
+  const matrix = new T.Matrix4();
+  for (const [index, [x, z, width, height]] of entries.entries()) {
+    matrix.makeScale(width, height, 1).setPosition(x, .13, z);
+    batch.setMatrixAt(index, matrix);
   }
-  const sprite = new T.Sprite(ink);
-  sprite.center.set(0.5, 0.1);
-  sprite.position.set(x, 0.13, z);
-  sprite.scale.set(width, height, 1);
-  g.add(sprite);
+  batch.computeBoundingSphere();
+  batch.boundingSphere!.radius += Math.max(...entries.map(entry => entry[3]));
+  g.add(batch);
+  const bounds = entries.map(([x, z, width, height]) =>
+    new T.Sphere(new T.Vector3(x, .13 + .4 * height, z), Math.hypot(width, height) / 2));
+  return { batch, bounds };
 }
 function playSculpture(g: T.Object3D, o: (typeof OBSTACLES)[number]) {
   if (o.kind === "planter") {
@@ -1243,15 +1245,16 @@ export function makeArena(scene: T.Scene, lightWater = false) {
     label(g, "HOSE", h.x, h.z + 1.28, 2.25, "#716247");
   }
   for (const o of OBSTACLES) playSculpture(g, o);
-  for (const side of [-1, 1]) {
-    parkSticker(g, parkSign, side * 31, side * 17.6, 2.5, 2.7);
-    parkSticker(g, parkPlanter, side * 13.5, side * 19.65, 2.1, 2.1);
-    parkSticker(g, parkPlanter, side * 32.5, side * 6.8, 1.9, 1.9);
-    parkSticker(g, blueSlide, side * 4.5, side * 24.7, 5.7, 5.4);
-    parkSticker(g, blueKiosk, -side * 25, side * 24.0, 4.7, 4.3);
-    parkSticker(g, waveSign, side * 14.5, -side * 21.8, 2.8, 2.6);
-    parkSticker(g, whale, side * 30.8, side * 21.7, 3.3, 2.5);
-  }
+  const paired = (x: number, z: number, width: number, height: number): Sticker[] =>
+    [[-x, -z, width, height], [x, z, width, height]];
+  const stickers = [
+    parkStickers(g, parkSign, paired(31, 17.6, 2.5, 2.7)),
+    parkStickers(g, parkPlanter, [...paired(13.5, 19.65, 2.1, 2.1), ...paired(32.5, 6.8, 1.9, 1.9)]),
+    parkStickers(g, blueSlide, paired(4.5, 24.7, 5.7, 5.4)),
+    parkStickers(g, blueKiosk, paired(-25, 24, 4.7, 4.3)),
+    parkStickers(g, waveSign, paired(14.5, -21.8, 2.8, 2.6)),
+    parkStickers(g, whale, paired(30.8, 21.7, 3.3, 2.5)),
+  ];
   batchPark(g);
   const prune = (group: T.Object3D) => {
     for (let i = group.children.length - 1; i >= 0; i--) {
@@ -1271,7 +1274,9 @@ export function makeArena(scene: T.Scene, lightWater = false) {
     o.matrixWorldAutoUpdate = false;
   });
   return {
-    animate(time: number, simple = lightWater) {
+    animate(time: number, simple = lightWater, frustum?: T.Frustum) {
+      if (frustum) for (const { batch, bounds } of stickers)
+        batch.visible = bounds.some(bound => frustum.intersectsSphere(bound));
       foliageClock.value = time;
       simpleWater.value = simple;
       for (let i = 0; i < streams.length; i++)

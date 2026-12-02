@@ -4,7 +4,7 @@
   "main": "worker/duel.ts",
   "compatibility_date": "2026-04-07",
   "durable_objects": {
-    "bindings": [{ "name": "DUEL_ROOMS", "class_name": "DuelRoom" }]
+    "bindings": [{ "name": "DUEL_ROOMS", "class_name": "DuelRoom" }, { "name": "FRIEND_ROOMS", "class_name": "FriendRoom" }]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DuelRoom"] }]
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DuelRoom"] }, { "tag": "v2", "new_sqlite_classes": ["FriendRoom"] }]
 }

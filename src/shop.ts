@@ -44,7 +44,7 @@ export function purchaseOffer(a: Actor, type: Offer["type"], id: string): Offer 
     const gear = id as Gear;
     const level = gearLevel(a, gear) + 1;
     const item = GEAR[gear];
-    if (level <= item.prices.length) return { id, type, level, name: item.name, cost: item.prices[level - 1], description: gearBenefit(gear, level) };
+    if (level <= item.prices.length) return { id, type, level, name: item.name, cost: item.prices[level - 1], from: level > 1 ? gearBenefit(gear, level - 1) : undefined, description: gearBenefit(gear, level) };
   }
   if (type === "gadget" && Object.hasOwn(GADGETS, id) &&
       (a.gadget !== id || a.uses < GADGETS[id as Gadget].uses)) return { id, type, ...GADGETS[id as Gadget] };
@@ -59,6 +59,8 @@ export function availableOffers(a: Actor) {
     ...Object.keys(GADGETS).map(id => purchaseOffer(a, "gadget", id)),
   ].filter((offer): offer is Offer => offer !== undefined);
 }
+
+export const offerKey = (offer: Offer) => `${offer.type}:${offer.id}:${offer.level ?? 0}`;
 
 export function unavailable(a: Actor, o: Offer) {
   const current = purchaseOffer(a, o.type, o.id);
@@ -104,7 +106,7 @@ export class Shop {
     const fresh = choices.filter(o => !previous.some(p => p?.id === o.id && p.level === o.level));
     const eligible = fresh.length ? fresh : choices;
     const weight = (o: Offer) => (o.cost <= a.coins ? 3 : 1) *
-      (o.type === "weapon-upgrade" && o.id === a.weapon ? 2 : 1);
+      (o.type === "weapon-upgrade" && o.id === a.weapon ? 2 : o.type === "gadget" ? 3 : 1);
     let roll = this.random() * eligible.reduce((sum, o) => sum + weight(o), 0);
     this.cards[index] = eligible.find(o => (roll -= weight(o)) < 0) ?? eligible.at(-1);
   }

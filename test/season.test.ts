@@ -144,7 +144,7 @@ test("补给每轮只刷新一次，锁定经济增益，一次性结算出局�
   for (const a of m.actors) a.out = 250;
   m.player.stats.spent = 30;
   m.player.coins -= 25;
-  m.actors[4].coins += 35;
+  m.actors[4].coins += 40;
   m.step(24.8, neutral);
   assert.equal(m.supply, undefined);
   m.step(.2, neutral);
@@ -153,10 +153,10 @@ test("补给每轮只刷新一次，锁定经济增益，一次性结算出局�
   m.player.coins += 100;
   const balances = m.actors.map(a => a.coins);
   game.damageSupply(m.player, 100);
-  near(m.supply!.durability, 160);
-  game.damageSupply(m.player, 200);
+  near(m.supply!.durability, 580);
+  game.damageSupply(m.player, 500);
   game.damageSupply(m.actors[4], 200);
-  assert.deepEqual(m.actors.map((a, idx) => a.coins - balances[idx]), [14, 8, 8, 8, 0, 0, 0, 0]);
+  assert.deepEqual(m.actors.map((a, idx) => a.coins - balances[idx]), [18, 10, 10, 10, 0, 0, 0, 0]);
   assert.equal(m.events.filter(e => e.kind === "supply-secured").length, 1);
   m.step(35, neutral);
   assert.equal(m.supply, undefined);
@@ -273,7 +273,7 @@ test("补给临近消失时，经济增益改变 AI 对剩余争夺窗口的判�
     const a = m.actors[1];
     for (const ally of m.actors) if (ally !== a) ally.out = 20;
     Object.assign(a, { x: -6, z: SUPPLY.z });
-    m.supply = { x: SUPPLY.x, z: SUPPLY.z, durability: SUPPLY.durability, until: 2.2, boost: [boost, 0] };
+    m.supply = { x: SUPPLY.x, z: SUPPLY.z, durability: SUPPLY.durability, until: 5.8, boost: [boost, 0] };
     return internals(m).botContestsSupply(a);
   };
   assert.equal(contests(0), false);

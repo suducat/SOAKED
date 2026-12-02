@@ -1,8 +1,12 @@
 import { DurableObject } from "cloudflare:workers";
 import { ROOM_CODE, validInput, validLoadout, type RoomSeat, type ServerMessage } from "../src/duel-protocol.ts";
+import { FriendRoom, friendRoom } from "./room.ts";
+export { FriendRoom };
 import type { Team } from "../src/config.ts";
 
 interface Env {
+  ROOM_PLAYER_LIMIT?: string;
+  FRIEND_ROOMS: DurableObjectNamespace<FriendRoom>;
   DUEL_ROOMS: DurableObjectNamespace<DuelRoom>;
 }
 
@@ -21,6 +25,8 @@ export default {
     const url = new URL(request.url);
     if (request.method !== "GET" || request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
       return new Response("WebSocket required", { status: 426 });
+    const room = /^\/room\/(create|[0-9]{6})$/.exec(url.pathname);
+    if (room) return friendRoom(request, env, room[1]);
     const match = /^\/duel\/(create|[0-9]{6})$/.exec(url.pathname);
     if (!match) return new Response("Invalid room", { status: 404 });
     if (match[1] !== "create") {

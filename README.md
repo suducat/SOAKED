@@ -22,15 +22,17 @@ npm run preview   # 在本地体验生产构建
 npm run build:offline && python tools/offline_game.py .offline-dist SOAKED.html
 ```
 
-## 好友单挑部署
+## 好友联机部署
 
-1. 登录 Cloudflare，在仓库根目录运行 `npx wrangler@4 login` 和 `npx wrangler@4 deploy`。仓库的 `wrangler.jsonc` 会部署 Worker 并创建 SQLite Durable Object。个人使用可从 Cloudflare Free 计划开始。
+1. 登录 Cloudflare，在仓库根目录运行 `npx wrangler@4 login` 和 `npx wrangler@4 deploy`。仓库的 `wrangler.jsonc` 会部署 Worker 并通过 v2 迁移创建好友房间的 SQLite Durable Object。原有 v1 单挑接口继续服务旧客户端。个人使用可从 Cloudflare Free 计划开始。
 2. 将部署输出中的 HTTPS 地址写入 `.env.production.local`，例如 `VITE_DUEL_URL=https://soaked-duel.<你的子域>.workers.dev`。若通过 CI 构建，请在构建环境设置同名变量。
 3. 运行 `npm run build -- --base=/SOAKED/`，将 `dist/` 发布到原有 GitHub Pages。若 Pages 使用根域名，请用 `npm run build`。未配置联机地址时仍可玩 4V4 和训练场。
 
-朋友从同一网页进入「好友单挑」。一人创建房间，另一人输入六位房间码，两人各自选角、选水具并准备。单局 120 秒，击出次数相同则平局。房主负责模拟，请在对局期间保持房主页在线。
+朋友从同一网页进入「好友联机」，输入昵称和六位房间码。TEAM BATTLE 最多八名真人，每队四个席位，空位由 AI 补足。DUEL 为双人 120 秒单挑，击出次数相同则平局。房主选择难度和模式，等成员就绪后开赛。
 
-本地联机可在两个终端分别运行下面两条命令，再用两个浏览器窗口打开 Vite 地址。
+房主模拟比赛，访客逐一协商 WebRTC。直连不可用时，该成员通过 Cloudflare WebSocket 中继。普通成员掉线后由 AI 接管，90 秒内可用同一标签页的重连凭证恢复。房主离线会结束房间。需要临时限制新房间人数时，可以在 Worker 配置中设置 `ROOM_PLAYER_LIMIT`（2～8），客户端会显示实际开放人数。
+
+本地联机可在两个终端分别运行下面两条命令，再用两个独立浏览器会话打开 Vite 地址。开发版地址加上 `?relay` 可以验证中继，`?profile` 会在控制台开放 `soakedProfile()` 读取网络和渲染统计。
 
 ```sh
 npx wrangler@4 dev --local --port 8787

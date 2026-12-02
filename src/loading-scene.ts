@@ -4,7 +4,7 @@ const urls = import.meta.glob<string>("../assets/loading/*.webp", {
   query: "?url", eager: true, import: "default",
 });
 
-const gallery = [
+const builtIn = [
   { file: "repair-bench", focus: "49% 40%", pan: "0.6%", title: "工坊小憩" },
   { file: "snack-break", focus: "54% 46%", pan: "-0.6%", title: "补给时间" },
   { file: "race-splash", focus: "58% 41%", pan: "-0.7%", title: "踏浪竞速" },
@@ -12,6 +12,11 @@ const gallery = [
   { file: "bubble-lab", focus: "52% 42%", pan: "0.6%", title: "泡泡实验" },
   { file: "sunset-deck", focus: "41% 43%", pan: "-0.5%", title: "落日甲板" },
 ];
+
+const gallery = [...builtIn, ...Object.keys(urls).flatMap(path => {
+  const file = path.slice(path.lastIndexOf("/") + 1, -5);
+  return builtIn.some(art => art.file === file) ? [] : [{ file, focus: "50% 50%", pan: "0.5%", title: "" }];
+})];
 
 export const loadingSteps = {
   engine: { weight: 10, label: "正在启动竞技场" },
@@ -40,6 +45,7 @@ export function createLoadingScene(reduced: boolean) {
   screen.className = "loading-scene";
   screen.dataset.reduced = String(reduced);
   screen.dataset.illustration = art.file;
+  if (!art.title) screen.dataset.fit = "contain";
   screen.style.setProperty("--art-focus", art.focus);
   screen.style.setProperty("--art-pan", art.pan);
   screen.innerHTML = `<div class="loading-illustration"><img alt="" width="1672" height="941"></div>

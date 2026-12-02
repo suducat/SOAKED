@@ -623,3 +623,36 @@ body[data-mode="shop"] .deck {
 .skill-growth summary { cursor: pointer; }
 .skill-growth span { display: block; font-size: .9em; }
 .skill-growth b { color: var(--quality, currentColor); }
+
+body[data-mode=menu][data-dynamic=true]:not([data-quality=low]) .front-lobby .front-art {
+  animation: summer-pan 18s ease-in-out infinite alternate;
+}
+body[data-mode=menu][data-dynamic=true]:not([data-quality=low]) .front-lobby .front-logo {
+  display: inline-block;
+  animation: summer-logo .55s cubic-bezier(.22,.9,.4,1.25) both;
+}
+.summer-drops { display: none; pointer-events: none; }
+body[data-mode=menu][data-dynamic=true]:not([data-quality=low]) .summer-drops { display: block; position: absolute; inset: 0; overflow: hidden; }
+.summer-drops i { position: absolute; width: .8rem; height: 1rem; border: 2px solid #caf8ff; border-radius: 75% 45% 65% 48%; background: #76dfff4f; animation: summer-drop 7s ease-in-out infinite alternate; }
+.summer-drops i:nth-child(1) { left: 20%; top: 23%; animation-delay: -3s; }
+.summer-drops i:nth-child(2) { left: 74%; top: 37%; animation-delay: -5s; }
+.summer-drops i:nth-child(3) { left: 87%; top: 68%; animation-delay: -1s; border-radius: 50%; }
+.summer-drops i:nth-child(4) { left: 38%; top: 76%; animation-delay: -2s; border-radius: 50%; }
+.front-lobby .front-launch { position: relative; overflow: hidden; }
+.front-lobby .front-launch::after { content: ""; position: absolute; inset: 0 auto 0 -18%; width: 18%; pointer-events: none; opacity: 0; background: linear-gradient(90deg, transparent, #fff9, transparent); }
+body[data-mode=menu][data-dynamic=true]:not([data-quality=low]) .front-launch::after { animation: summer-shine 5s ease-out infinite; }
+body[data-mode=menu][data-dynamic=true]:not([data-quality=low]) .front-lobby :is(.front-launch,.front-link):hover i { transform: scale(1.2) rotate(-8deg); }
+body[data-mode=menu][data-dynamic=true]:not([data-quality=low]) .front-lobby :is(.front-launch,.front-link):active i { transform: scale(.92); }
+.page-hidden .front-lobby *, .page-hidden .front-lobby *::after { animation-play-state: paused !important; }
+@keyframes summer-pan { from { transform: translateX(-.4%) scale(1.015); } to { transform: translateX(.4%) scale(1.03); } }
+@keyframes summer-logo { from { transform: translateY(.35em) scale(.92); opacity: 0; } to { transform: translateY(0) scale(1); opacity: 1; } }
+@keyframes summer-drop { from { transform: translate3d(0,0,0) rotate(-12deg); opacity: .35; } to { transform: translate3d(.6rem,-1.2rem,0) rotate(14deg); opacity: .65; } }
+@keyframes summer-shine { 0%, 83% { transform: translateX(0); opacity: 0; } 87% { opacity: .65; } 100% { transform: translateX(660%); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .front-lobby *, .front-lobby *::after { animation: none !important; }
+  .summer-drops { visibility: hidden; }
+}
+.front-lobby :is(.front-link,.front-launch) > i { position: relative; }
+.front-lobby :is(.front-link,.front-launch) > i::after { content: ""; position: absolute; inset: -4px; border: 2px dotted #c8fcff; border-radius: 50%; opacity: 0; pointer-events: none; }
+body[data-dynamic=true]:not([data-quality=low]) .front-lobby :is(.front-link,.front-launch):is(:hover,:active) > i::after { animation: summer-tap .36s ease-out both; }
+@keyframes summer-tap { from { transform: scale(.6); opacity: .9; } to { transform: scale(1.7); opacity: 0; } }

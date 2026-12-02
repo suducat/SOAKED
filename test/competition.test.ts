@@ -16,24 +16,24 @@ test("注水碎分跨事件保留，出局货币转移守恒，普通助攻不�
   const ally = match.actors[1];
   assert.ok(match.actors.every(a => a.coins === ECONOMY.startCoins && a.weapon === "manual"));
   match.step(3.2, neutral);
-  assert.equal(player.coins, 25);
+  assert.equal(player.coins, 30);
   events.goal(player, 1.25);
   events.goal(player, 1.5);
-  assert.equal(player.coins, 25);
+  assert.equal(player.coins, 31);
   events.goal(player, 1.25);
-  assert.equal(player.coins, 26);
-  assert.equal(player.tankCoinRemainder, 1);
+  assert.equal(player.coins, 31);
+  assert.equal(player.tankCoinRemainder, 1.5);
   match.surge = true;
   events.goal(player, 2);
-  assert.equal(player.coins, 26);
-  assert.ok(Math.abs(player.tankCoinRemainder - 2.4) < 1e-8);
+  assert.equal(player.coins, 32);
+  assert.ok(Math.abs(player.tankCoinRemainder - .4) < 1e-8);
   rival.coins = 29;
   rival.wet = 50;
   events.hit(rival, ally, 10);
   events.hit(rival, player, 40);
-  assert.equal(player.coins, 26 + 20 + 1);
+  assert.equal(player.coins, 32 + 22 + 1);
   assert.equal(rival.coins, 28);
-  assert.equal(ally.coins, 25);
+  assert.equal(ally.coins, 30);
   assert.equal(player.stats.tags, 1);
   assert.equal(rival.stats.deaths, 1);
   assert.equal(ally.stats.assists, 1);
@@ -56,7 +56,7 @@ test("幻影即时回场计为一次出局，同时符合多个高光时只播�
   assert.equal(player.stats.bestStreak, 4);
   assert.deepEqual(match.events.filter(e => e.kind === "highlight").map(e => e.highlight), ["instant", "double", "triple", "quad"]);
   assert.equal(player.stats.highlights.instant, 1);
-  assert.equal(player.coins, 25 + 4 * 21 + 5 + 7 + 12 + 18);
+  assert.equal(player.coins, 30 + 4 * 23 + 5 + 7 + 12 + 18);
 });
 
 test("装备总收益、满级卡池、实战防水与换枪冷却跨出局和轮间保持", () => {
@@ -105,5 +105,5 @@ test("水箱高光可覆盖同一事件并遵守单次存活限制", () => {
   assert.equal(player.stats.highlights.master, 1);
   assert.equal(player.stats.highlights.comeback, 1);
   assert.deepEqual(match.events.filter(e => e.kind === "highlight").map(e => e.highlight), ["tidal", "comeback"]);
-  assert.equal(player.stats.earned, 20 + HIGHLIGHTS.tidal.coins + HIGHLIGHTS.master.coins + HIGHLIGHTS.comeback.coins);
+  assert.equal(player.stats.earned, 24 + HIGHLIGHTS.tidal.coins + HIGHLIGHTS.master.coins + HIGHLIGHTS.comeback.coins);
 });

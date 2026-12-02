@@ -1,7 +1,7 @@
 import { crewStats, weaponStats, type GrowthLevel } from "./growth.ts";
 import { DIFFICULTY, SUPPLY, newResistance, resist, supplyBoost, tankEfficiency, tankLoad, tankStage,
   type Difficulty, type Resistance, type Supply } from "./season.ts";
-import { Shop, gearLevel, purchaseOffer, unavailable, type Offer } from "./shop.ts";
+import { Shop, offerKey, gearLevel, purchaseOffer, unavailable, type Offer } from "./shop.ts";
 import {
   BASES,
   CREW,
@@ -423,9 +423,65 @@ type Impact = { at: number; target?: Actor; tank: boolean; supply?: boolean };
 
 export type Loadout = { crew: CrewId; weapon: Weapon };
 export const DUEL_SECONDS = 120;
+export type RoomActor = { id: number; team: Team; loadout: Loadout; nickname: string };
 
 export class Match {
   private duelPlayer?: Team;
+  private localActor = 0;
+  private roomActors?: Map<number, RoomActor>;
+  private disconnected = new Set<number>();
+  private roomShops = new Map<number, Shop>();
+  private shopReady = new Set<number>();
+  get online() { return this.roomActors !== undefined; }
+
+  static createRoom(players: readonly RoomActor[], local: number, difficulty: Difficulty, duel: boolean) {
+    const match = duel
+      ? Match.createDuel([players.find(p => p.team === 0)!.loadout, players.find(p => p.team === 1)!.loadout], local as Team)
+      : new Match(false, Math.random, true, "steam", "manual", difficulty);
+    match.roomActors = new Map(players.map(p => [p.id, p]));
+    match.localActor = local;
+    for (const p of players) {
+      const actor = match.actors[p.id];
+      if (!duel) {
+        actor.crew = p.loadout.crew;
+        actor.clockwork = actor.crew === "overclock" ? newClockwork() : undefined;
+      }
+      if (p.id !== local) match.roomShops.set(p.id, new Shop(Math.random));
+    }
+    return match;
+  }
+
+  nickname(id: number) { return this.roomActors?.get(id)?.nickname; }
+  setConnected(id: number, connected: boolean) {
+    if (connected) this.disconnected.delete(id);
+    else this.disconnected.add(id);
+  }
+  playerShop(a: Actor) { return a === this.player ? this.shop : this.roomShops.get(a.id); }
+  hasReadiedShop(id: number) { return this.shopReady.has(id); }
+  advanceRoomShop(dt: number) {
+    const was = this.shop.phase;
+    if (was === "buy" && [...this.roomActors!.keys()].every(id => this.shopReady.has(id) || this.disconnected.has(id)))
+      this.shop.ready();
+    else this.shop.advance(dt);
+    for (const shop of this.roomShops.values()) {
+      shop.phase = this.shop.phase;
+      shop.remaining = this.shop.remaining;
+    }
+  }
+  roomShopAction(a: Actor, action: "buy" | "refresh" | "ready", slot?: number, expected?: string) {
+    const shop = this.playerShop(a);
+    if (this.shop.phase !== "buy" || !shop || this.shopReady.has(a.id)) return false;
+    if (action === "ready") {
+      this.shopReady.add(a.id);
+      return true;
+    }
+    if (action === "refresh") {
+      return shop.refresh(a);
+    }
+    const card = shop.cards[slot!];
+    if (!card || expected !== offerKey(card)) return false;
+    return this.buyOffer(slot!, a);
+  }
   get duel() { return this.duelPlayer !== undefined; }
 
   static createDuel(loadouts: readonly [Loadout, Loadout], local: Team) {
@@ -446,7 +502,7 @@ export class Match {
   }
 
   private human(a: Actor) {
-    return this.duel || a.id === this.player.id;
+    return this.online ? this.roomActors!.has(a.id) && !this.disconnected.has(a.id) : this.duel || a.id === this.player.id;
   }
   time = 0;
   remaining: number = R.roundTime;
@@ -522,7 +578,7 @@ export class Match {
   }
   private random: () => number;
   get player() {
-    return this.actors[this.duelPlayer ?? 0];
+    return this.actors[this.duelPlayer ?? this.localActor];
   }
   selectCrew(id: CrewId) {
     if (!this.training) return;
@@ -750,9 +806,12 @@ export class Match {
   openShop() {
     if (this.duel || this.shop.phase !== "play" || this.winner !== null) return;
     for (const a of this.actors) this.clearTimeNode(a);
+    this.shopReady.clear();
     this.shop.open(this.player);
+    for (const [id, shop] of this.roomShops) shop.open(this.actors[id]);
     if (this.training) return;
-    for (const a of this.actors.slice(1)) {
+    for (const a of this.actors) {
+      if (a === this.player || this.roomShops.has(a.id)) continue;
       this.botShop.open(a);
       const preferences: Record<NonNullable<Offer>["type"], number> = {
         weapon: a.ownedWeapons.size === 1 ? 9 : 3, "weapon-upgrade": 6, skill: 7, gear: 4, gadget: 1,
@@ -778,12 +837,13 @@ export class Match {
       }
     }
   }
-  buyOffer(index: number) {
-    const item = this.shop.cards[index];
-    if (this.shop.phase !== "buy" || !item || unavailable(this.player, item))
+  buyOffer(index: number, actor = this.player) {
+    const shop = this.playerShop(actor);
+    const item = shop?.cards[index];
+    if (this.shop.phase !== "buy" || !item || unavailable(actor, item))
       return false;
-    if (!this.buy(this.player, item.type, item.id)) return false;
-    this.shop.replace(index, this.player);
+    if (!this.buy(actor, item.type, item.id)) return false;
+    shop!.replace(index, actor);
     return true;
   }
   private wetStepAt: number[] = [];
@@ -813,7 +873,7 @@ export class Match {
       a.gadget = id as Gadget;
       a.uses = GADGETS[a.gadget].uses;
     }
-    if (a.id === 0) this.emit("purchase", a, a.id);
+    if (this.human(a)) this.emit("purchase", a, a.id);
     return true;
   }
   atWeaponStation(a: Actor) {
@@ -873,7 +933,7 @@ export class Match {
       weapon,
     });
   }
-  step(dt: number, input: Input, remote: Input = neutral) {
+  step(dt: number, input: Input, remote: Input = neutral, roomInputs?: ReadonlyMap<number, Input>) {
     this.events.length = 0;
     if (this.winner !== null || this.shop.phase !== "play") return;
     if (this.countdown > 0) {
@@ -935,7 +995,7 @@ export class Match {
         continue;
       }
       if (!this.duel) this.highlights.survival(a, this.time);
-      if (this.human(a)) this.updateActor(a, dt, a.id === this.player.id ? input : remote);
+      if (this.human(a)) this.updateActor(a, dt, a.id === this.player.id ? input : roomInputs ? roomInputs.get(a.id) ?? neutral : remote);
       else if (!this.training) {
         const i = this.bot(a);
         this.updateActor(a, dt, i);
@@ -1183,7 +1243,7 @@ export class Match {
     a.swap = Math.max(0, a.swap - dt);
     a.slideCd = Math.max(0, a.slideCd - dt);
     a.boost = Math.max(0, a.boost - dt);
-    if (distance(a, i.aim) > 0.1)
+    if (distance2(a, i.aim) > 0.01)
       a.angle = Math.atan2(i.aim.z - a.z, i.aim.x - a.x);
     if (a.skill.stun > this.time) {
       if (a.clockwork) {
@@ -1310,85 +1370,10 @@ export class Match {
       this.events[this.events.length - 1].angle = a.slideAngle;
     }
     this.updateFinnWater(a, pool);
-    const shoes = gearLevel(a, "shoes") - 1;
-    const slowResistance = GEAR.shoes.slow[shoes] ?? 0;
-    const reserveCapacity = packCapacity(a);
-    let speed =
-      R.baseSpeed *
-      (this.surge ? R.surgeSpeed : 1) *
-      (momentum ? R.momentumSpeed : 1) *
-      (a.boost ? R.soapSpeed : 1) *
-      (1 + (GEAR.shoes.speed[shoes] ?? 0)) *
-      (pool ? 1 - (1 - R.shallowFactor) * (1 - slowResistance) : 1);
-    if (finnSwimming(a, this.time)) speed *= crewStats(a, "finn").waterSpeed;
-    if (reserveCapacity) speed *= 1 - R.packPenalty * (a.pack / GEAR.pack.capacity[2]);
-    if (a.slowUntil > this.time) speed *= 1 - (1 - R.hitSlow) * (1 - slowResistance);
-    if (a.skill.swift > this.time) speed *= crewStats(a, "rush").speed;
-    if (veiled) speed *= CREW.shadow.speed;
-    if (shadowReady(a, this.time)) speed *= CREW.shadow.readySpeed;
-    const timeRun = c?.action === "run";
-    if (timeRun) speed += Math.min(speed, R.baseSpeed) * (timing.runMultiplier - 1);
-    const charging =
-      a.weapon === "charge" &&
-      a.hose < 0 &&
-      (a.charge > 0 ||
-        (i.fire &&
-          !a.swap &&
-          !a.fill &&
-          a.shot === 0 &&
-          (this.surge || a.clips[a.clip] + a.pack >= w.costWater))) &&
-      !hasBeam;
-    if (charging && !i.release) speed *= R.chargeMoveFactor;
-    const frostFactor = 1 - CREW.snowball.maxSlow * a.skill.frost;
-    speed *= frostFactor;
-    speed = Math.min(speed, R.speedLimit);
-    const inputScale = speed / Math.max(1, moving);
-    let tx = i.x * inputScale,
-      tz = i.z * inputScale;
+    const previousX = a.x, previousZ = a.z;
     const wasSliding = a.slide > 0;
-    if (wasSliding) {
-      speed =
-        R.slideSpeed *
-        (0.63 + (0.37 * a.slide) / R.slideTime) *
-        (a.boost ? R.slideSoapFactor : 1) *
-        (this.surge ? 1.15 : 1);
-      const fasterSlide = c?.action === "slide";
-      if (fasterSlide) speed *= timing.slideMultiplier;
-      speed = Math.min(speed, R.speedLimit * 1.18) * frostFactor;
-      a.slide = Math.max(0, a.slide - dt / (fasterSlide ? timing.slideFactor : 1));
-      tx = Math.cos(a.slideAngle) * speed;
-      tz = Math.sin(a.slideAngle) * speed;
-      a.vx = tx;
-      a.vz = tz;
-      if (!a.slide) this.emit("slide-end", a, a.id);
-    } else {
-      const current = Math.hypot(a.vx, a.vz);
-      const alignment =
-        moving && current > 0.01
-          ? (a.vx * i.x + a.vz * i.z) / (current * moving)
-          : 1;
-      const inertia =
-        1 -
-        R.turnInertia *
-          Math.min(1, current / R.speedLimit) *
-          (1 - alignment) *
-          0.5;
-      const rate =
-        1 -
-        Math.exp(-(moving ? R.acceleration * inertia : R.deceleration) * dt);
-      a.vx += (tx - a.vx) * rate;
-      a.vz += (tz - a.vz) * rate;
-      if (timeRun) {
-        const actual = Math.hypot(a.vx, a.vz);
-        if (actual > R.speedLimit) {
-          a.vx *= R.speedLimit / actual;
-          a.vz *= R.speedLimit / actual;
-        }
-      }
-    }
-    const previousX = a.x,
-      previousZ = a.z;
-    this.move(a, dt);
+    const reserveCapacity = packCapacity(a);
+    const speed = this.moveActor(a, dt, i, moving, pool, w, hasBeam, momentum, veiled, reserveCapacity);
     if (c)
       c.run = moving >= .65 && !wasSliding && !a.fill && a.hose < 0 && !c.action && !a.skill.frost &&
         Math.hypot(a.x - previousX, a.z - previousZ) >= timing.runMinSpeed * dt ? c.run + dt : 0;
@@ -1399,8 +1384,9 @@ export class Match {
         CREW.snowball.runSpeed
     )
       this.chargeBurst(a, crewStats(a, "snowball").chargeRate * dt);
-    const wetGround = shallow(a);
-    const underWaterSource = this.source(a, wetGround);
+    const moved = a.x !== previousX || a.z !== previousZ;
+    const wetGround = moved ? shallow(a) : pool;
+    const underWaterSource = moved ? this.source(a, wetGround) : canFill;
     if (!underWaterSource) a.refillHold = false;
     if (
       i.fire ||
@@ -1566,7 +1552,7 @@ export class Match {
     for (let pass = 0; pass < 2; pass++) {
       for (const b of blockers) resolve(b, b.r + R.bodyRadius);
       for (const b of this.actors)
-        if (b !== a && !b.out) resolve(b, R.bodyRadius * 1.55);
+        if (b.id !== a.id && !b.out) resolve(b, R.bodyRadius * 1.55);
       x = clamp(x, -R.halfX + 0.62, R.halfX - 0.62);
       z = clamp(z, -R.halfZ + 0.62, R.halfZ - 0.62);
     }
@@ -1859,6 +1845,102 @@ export class Match {
     }
     return Number.isFinite(best) ? { at: best, target, tank } : undefined;
   }
+  predictActor(a: Actor, dt: number, input: Input) {
+    if (a.out || a.hose >= 0 || this.countdown > 0) return;
+    a.slideCd = Math.max(0, a.slideCd - dt);
+    if (input.slide && !a.slideCd && a.skill.stun <= this.time) {
+      a.slide = R.slideTime;
+      a.slideCd = R.slideCooldown;
+      a.slideAngle = Math.hypot(input.x, input.z) > .1 ? Math.atan2(input.z, input.x) : a.angle;
+    }
+    const i = a.skill.stun > this.time ? neutral : input;
+    this.moveActor(a, dt, i, Math.hypot(i.x, i.z), shallow(a), weaponStats(a),
+      this.beams.some(b => b.owner === a.id), a.burstUntil > this.time && !a.skill.frost,
+      a.skill.veilUntil > this.time, packCapacity(a), true);
+  }
+
+  private moveActor(a: Actor, dt: number, i: Input, moving: number, pool: ReturnType<typeof shallow>,
+    w: ReturnType<typeof weaponStats>, hasBeam: boolean, momentum: boolean, veiled: boolean, reserveCapacity: number, predicting = false) {
+    const c = a.clockwork, timing = CREW.overclock;
+    const shoes = gearLevel(a, "shoes") - 1;
+    const slowResistance = GEAR.shoes.slow[shoes] ?? 0;
+    let speed =
+      R.baseSpeed *
+      (this.surge ? R.surgeSpeed : 1) *
+      (momentum ? R.momentumSpeed : 1) *
+      (a.boost ? R.soapSpeed : 1) *
+      (1 + (GEAR.shoes.speed[shoes] ?? 0)) *
+      (pool ? 1 - (1 - R.shallowFactor) * (1 - slowResistance) : 1);
+    if (finnSwimming(a, this.time)) speed *= crewStats(a, "finn").waterSpeed;
+    if (reserveCapacity) speed *= 1 - R.packPenalty * (a.pack / GEAR.pack.capacity[2]);
+    if (a.slowUntil > this.time) speed *= 1 - (1 - R.hitSlow) * (1 - slowResistance);
+    if (a.skill.swift > this.time) speed *= crewStats(a, "rush").speed;
+    if (veiled) speed *= CREW.shadow.speed;
+    if (shadowReady(a, this.time)) speed *= CREW.shadow.readySpeed;
+    const timeRun = c?.action === "run";
+    if (timeRun) speed += Math.min(speed, R.baseSpeed) * (timing.runMultiplier - 1);
+    const charging =
+      a.weapon === "charge" &&
+      a.hose < 0 &&
+      (a.charge > 0 ||
+        (i.fire &&
+          !a.swap &&
+          !a.fill &&
+          a.shot === 0 &&
+          (this.surge || a.clips[a.clip] + a.pack >= w.costWater))) &&
+      !hasBeam;
+    if (charging && !i.release) speed *= R.chargeMoveFactor;
+    const frostFactor = 1 - CREW.snowball.maxSlow * a.skill.frost;
+    speed *= frostFactor;
+    speed = Math.min(speed, R.speedLimit);
+    const inputScale = speed / Math.max(1, moving);
+    let tx = i.x * inputScale,
+      tz = i.z * inputScale;
+    const wasSliding = a.slide > 0;
+    if (wasSliding) {
+      speed =
+        R.slideSpeed *
+        (0.63 + (0.37 * a.slide) / R.slideTime) *
+        (a.boost ? R.slideSoapFactor : 1) *
+        (this.surge ? 1.15 : 1);
+      const fasterSlide = c?.action === "slide";
+      if (fasterSlide) speed *= timing.slideMultiplier;
+      speed = Math.min(speed, R.speedLimit * 1.18) * frostFactor;
+      a.slide = Math.max(0, a.slide - dt / (fasterSlide ? timing.slideFactor : 1));
+      tx = Math.cos(a.slideAngle) * speed;
+      tz = Math.sin(a.slideAngle) * speed;
+      a.vx = tx;
+      a.vz = tz;
+      if (!a.slide && !predicting) this.emit("slide-end", a, a.id);
+    } else {
+      const current = Math.hypot(a.vx, a.vz);
+      const alignment =
+        moving && current > 0.01
+          ? (a.vx * i.x + a.vz * i.z) / (current * moving)
+          : 1;
+      const inertia =
+        1 -
+        R.turnInertia *
+          Math.min(1, current / R.speedLimit) *
+          (1 - alignment) *
+          0.5;
+      const rate =
+        1 -
+        Math.exp(-(moving ? R.acceleration * inertia : R.deceleration) * dt);
+      a.vx += (tx - a.vx) * rate;
+      a.vz += (tz - a.vz) * rate;
+      if (timeRun) {
+        const actual = Math.hypot(a.vx, a.vz);
+        if (actual > R.speedLimit) {
+          a.vx *= R.speedLimit / actual;
+          a.vz *= R.speedLimit / actual;
+        }
+      }
+    }
+    this.move(a, dt);
+    return speed;
+  }
+
   private impact(
     s: Shot,
     x: number,
@@ -2098,6 +2180,7 @@ export class Match {
     }
   }
   private botPlans = new Map<number, BotPlan>();
+  private readonly botInputs: Input[] = [];
   private botNav = new Map<number, BotNav>();
   private defense = [new Set<number>(), new Set<number>()];
   private defenseAt = [-1, -1];
@@ -2306,7 +2389,10 @@ export class Match {
   }
 
   private bot(a: Actor): Input {
-    const i: Input = { ...neutral, aim: a.aiTarget };
+    const i = this.botInputs[a.id] ??= { ...neutral };
+    i.x = i.z = 0;
+    i.fire = i.press = i.release = i.slide = i.reload = i.skill = i.gadget = false;
+    i.aim = a.aiTarget;
     const w = weaponStats(a);
     const difficulty = DIFFICULTY[this.difficulty];
     if (a.clips[a.clip] < w.costWater && Math.max(...a.clips) >= w.costWater && !a.fill && !this.source(a))
@@ -2377,14 +2463,15 @@ export class Match {
     }
     // Hold an existing charge until a clear shot returns. Refill cancels it.
     if (a.weapon === "charge" && a.charge && !i.release && plan.mode !== "fill") i.fire = true;
-    if (visible && reacted && a.uses && this.clearLane(a, visible, 0.2)) {
-      const range = distance(a, visible);
-      i.gadget = a.gadget === "soap" ? range > 4 && range < 8 :
-        a.wet > 32 && range < (a.gadget === "balloon" ? R.balloonReach : R.bubbleReach);
+    if (visible && reacted && a.uses) {
+      const range = distance2(a, visible);
+      const inRange = a.gadget === "soap" ? range > 16 && range < 64 :
+        a.wet > 32 && range < (a.gadget === "balloon" ? R.balloonReach : R.bubbleReach) ** 2;
+      if (inRange) i.gadget = this.clearLane(a, visible, 0.2);
     }
 
     a.aiTarget = destination;
-    if (distance(a, destination) > 0.68) {
+    if (distance2(a, destination) > 0.68 ** 2) {
       const nearWaypoint = distance2(a, a.navPoint) < .49 && distance2(a.navPoint, destination) > 1;
       const shifted = distance2(a.navGoal, destination) > 9;
       if (this.time >= a.navAt || ((shifted || nearWaypoint) && this.time >= a.navAt - .28)) {
@@ -2396,10 +2483,11 @@ export class Match {
         a.navPoint = next ?? destination;
       }
       const angle = Math.atan2(a.navPoint.z - a.z, a.navPoint.x - a.x);
-      const pace = Math.min(i.fire || i.press ? 0.67 : 1, distance(a, a.navPoint) / 0.95);
+      const waypointDistance = distance(a, a.navPoint);
+      const pace = Math.min(i.fire || i.press ? 0.67 : 1, waypointDistance / 0.95);
       i.x = Math.cos(angle) * pace;
       i.z = Math.sin(angle) * pace;
-      if (a.boost > 0 && !i.fire && distance(a, a.navPoint) > 6)
+      if (a.boost > 0 && !i.fire && waypointDistance > 6)
         i.slide = a.slideCd === 0;
     }
     if (difficulty.dodge && !a.slide && !a.skill.frost) {

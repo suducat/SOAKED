@@ -76,7 +76,13 @@ const buildLinks = () =>
   );
 
 export function routeStep(from: Point, goal: Point, failed: readonly Point[] = []): Point | undefined {
-  const avoid = (p: Point) => failed.some((previous) => dist(previous, p) < 0.8);
+  const avoid = (p: Point) => {
+    for (const previous of failed) {
+      const dx = previous.x - p.x, dz = previous.z - p.z;
+      if (dx * dx + dz * dz < 0.8 ** 2) return true;
+    }
+    return false;
+  };
   if (!avoid(goal) && clear(from, goal)) return goal;
   const graph = (links ??= buildLinks());
   for (let i = 0; i < corners.length; i++) {

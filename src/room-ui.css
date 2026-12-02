@@ -1,0 +1,30 @@
+.friend-room { width: min(94vw, 760px); max-height: 94dvh; overflow: auto; }
+.friend-room .dialog-top h1 { margin: 0; }
+.friend-room [role=status] { margin: .2rem 0; font-size: .8rem; }
+.friend-room [role=status]:empty { display: none; }
+.room-entry { width: min(90vw, 420px); }
+.room-entry form { display: grid; gap: .65rem; }
+.room-meta, .room-actions { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+.room-meta { border-bottom: 2px solid #1c4057; margin: .6rem 0; padding-bottom: .4rem; }
+.room-meta strong { font-size: 1.5rem; letter-spacing: .14em; user-select: all; }
+.room-meta b { margin-inline-start: auto; }
+.room-teams { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(.3rem, 2vw, .9rem); }
+.room-team { --room-color: #8eeef0; border: 2px solid #184158; background: var(--room-color); padding: clamp(.25rem, 1vw, .6rem); }
+.room-team[data-team="1"] { --room-color: #ffb09a; }
+.room-team h2 { margin: 0 0 .4rem; font-size: clamp(.9rem, 3vw, 1.25rem); }
+.room-team h2 small { margin-inline-start: .2em; font-size: .7em; }
+.room-team ol { margin: 0; padding: 0; list-style: none; display: grid; gap: .3rem; }
+.room-team li { min-height: 2.8rem; background: #fff9e9; border: 1px solid #235367; }
+.room-member { display: flex; align-items: center; gap: .3rem; padding: .15rem .3rem; }
+.room-member img { width: clamp(1.55rem, 6vw, 2.55rem); aspect-ratio: 1; object-fit: contain; }
+.room-member div { min-width: 0; flex: 1; }
+.room-member b, .room-member small { display: block; overflow-wrap: anywhere; }
+.room-member small { font-size: .65rem; }
+.room-member button { padding: .1rem .2rem; font-size: .65rem; }
+.room-team .open-slot button { width: 100%; height: 100%; background: transparent; }
+.room-team .closed-slot { display: grid; place-items: center; opacity: .45; }
+.room-profile { display: flex; flex-wrap: wrap; gap: .4rem .7rem; border: 0; margin: .4rem 0; padding: 0; }
+.friend-room label { display: grid; gap: .2rem; font-size: .77rem; }
+.friend-room input, .friend-room select { min-width: 0; width: 100%; font: inherit; padding: .34rem; }
+.room-actions { margin-top: .45rem; }
+.arena-nickname { position: absolute; inset: 0 auto auto 0; pointer-events: none; white-space: nowrap; color: var(--nickname-color); background: #102a3be0; padding: .05em .45em; border-radius: .3em; font: 700 12px system-ui, sans-serif; text-shadow: 0 1px #112033; }

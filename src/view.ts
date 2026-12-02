@@ -176,6 +176,9 @@ export class View {
   shade = new T.Color();
   meshCursor = 0;
   markers: HTMLElement;
+  private nicknameWidth = 0;
+  private nicknameHeight = 0;
+  private readonly nicknames: (HTMLElement | undefined)[] = [];
   constructor(
     readonly canvas: HTMLCanvasElement,
     markers: HTMLElement,
@@ -339,6 +342,8 @@ export class View {
   resize() {
     const w = this.canvas.clientWidth,
       h = this.canvas.clientHeight;
+    this.nicknameWidth = w;
+    this.nicknameHeight = h;
     const ratio = w / Math.max(1, h);
     if (ratio !== this.camera.aspect) this.camera.aspect = ratio;
     this.camera.updateProjectionMatrix();
@@ -449,8 +454,11 @@ export class View {
     this.upgradingArt = true;
     try {
       while (this.artController && this.fullArtQueue.length) {
-        // Spread original texture uploads across frames after the player enters.
-        await new Promise<void>(resolve => setTimeout(resolve, 150));
+        // Keep atlas upgrades out of consecutive render frames.
+        await new Promise<void>(resolve => {
+          if ("requestIdleCallback" in window) window.requestIdleCallback(() => resolve(), { timeout: 1400 });
+          else setTimeout(resolve, 350);
+        });
         const signal = this.artController?.signal;
         const crew = this.fullArtQueue.shift();
         if (!signal || !crew) continue;
@@ -609,12 +617,15 @@ export class View {
     this.clearAvatars();
     this.avatars = [];
     this.markers.replaceChildren();
+    for (const node of this.nicknames) node?.remove();
+    this.nicknames.length = 0;
     this.actionBar.dataset.state = "";
     if (this.supplyCrate) this.supplyCrate.visible = false;
     this.feedback.clear();
     this.comicFx.clear();
     this.nozzles.length = 0;
-    for (const outlet of this.shotOutlets.values()) this.outletPool.push(outlet);
+    for (const outlet of this.shotOutlets.values())
+      if (this.outletPool.length < 128) this.outletPool.push(outlet);
     this.shotOutlets.clear();
     this.muzzleCache.clear();
   }
@@ -769,7 +780,10 @@ export class View {
     if (e.kind === "surge")
       for (const v of this.avatars) v.comic?.signal("surge");
     const discharge = e.owner !== undefined && (e.kind === "shot" || e.kind === "beam" || e.kind === "bucket");
-    if (discharge) this.nozzles.push(e);
+    if (discharge) {
+      if (this.nozzles.length === 128) this.nozzles.shift();
+      this.nozzles.push(e);
+    }
     else if (this.effects > 0) this.comicFx.event(e, actor);
     if (e.owner === match.player.id && e.kind === "goal") this.pop("SPLASH!", e, "#b6ebff");
     if (e.owner === match.player.id && e.kind === "fill-end") this.pop("FULL!", e, "#fff39a");
@@ -948,6 +962,7 @@ export class View {
     this.water.animate(
       time * this.effects,
       this.constrained,
+      this.viewFrustum,
     );
     const p = match?.player;
     this.beamOwners.clear();
@@ -983,6 +998,23 @@ export class View {
         !hidden &&
         (i === p?.id || this.viewFrustum.intersectsSphere(this.actorBounds));
       v.root.visible = visible;
+      const nickname = match.nickname(a.id);
+      if (nickname) {
+        let name = this.nicknames[i];
+        if (!name) {
+          name = this.nicknames[i] = document.createElement("span");
+          name.className = "arena-nickname";
+          name.textContent = nickname;
+          name.dir = "auto";
+          name.style.setProperty("--nickname-color", TEAMS[a.team].css);
+          this.markers.after(name);
+        }
+        name.hidden = !visible || !!a.out;
+        if (!name.hidden) {
+          this.point.set(pos.x, 3.12, pos.z).project(this.camera);
+          name.style.transform = `translate3d(${(this.point.x + 1) * this.nicknameWidth / 2}px,${(1 - this.point.y) * this.nicknameHeight / 2}px,0) translate(-50%,-100%)`;
+        }
+      }
       if (!visible) continue;
       const speed = Math.hypot(a.vx, a.vz);
       const cast = a.out
@@ -1119,12 +1151,12 @@ export class View {
         target.root.position.z,
       );
     this.suction.count = this.smear.count = 0;
-    if (!paused && p && this.avatars[0]) {
-      const at = this.avatars[0].root.position;
+    if (!paused && p && this.avatars[p?.id ?? 0]) {
+      const at = this.avatars[p?.id ?? 0].root.position;
       const speed = Math.hypot(p.vx, p.vz);
       const angle = Math.atan2(p.vz, p.vx);
       if (p.fill) {
-        const nozzle = this.avatars[0].comic?.nozzle(this.nozzlePoint);
+        const nozzle = this.avatars[p?.id ?? 0].comic?.nozzle(this.nozzlePoint);
         const fillAngle = nozzle
           ? Math.atan2(nozzle.z - at.z, nozzle.x - at.x)
           : p.angle;
@@ -1167,7 +1199,7 @@ export class View {
         p.clockwork?.action !== "run" && p.clockwork?.action !== "slide" &&
         this.motionBlur &&
         this.dynamicCamera &&
-        (!this.avatars[0].comic ||
+        (!this.avatars[p?.id ?? 0].comic ||
           !this.speedLines ||
           (!match?.surge && p.burstUntil <= match!.time)) &&
         speed > R.baseSpeed * 1.03
@@ -1195,7 +1227,7 @@ export class View {
       }
     }
     this.fillStream.visible = !!p?.fill;
-    if (this.fillStream.visible && p && this.avatars[0]) {
+    if (this.fillStream.visible && p && this.avatars[p?.id ?? 0]) {
       this.fillStream.material.opacity =
         0.54 + Math.sin(time * 12) * 0.14 * this.effects;
     }
@@ -1218,8 +1250,8 @@ export class View {
                 : "charge";
     if (this.actionBar.dataset.state !== actionState)
       this.actionBar.dataset.state = actionState;
-    if (level && !paused && this.avatars[0]) {
-      const avatar = this.avatars[0];
+    if (level && !paused && this.avatars[p?.id ?? 0]) {
+      const avatar = this.avatars[p?.id ?? 0];
       const at = avatar.root.position;
       this.point.set(at.x, 2.6, at.z);
       avatar.comic?.meterAnchor(this.point);
@@ -1287,7 +1319,7 @@ export class View {
       for (const [id, outlet] of this.shotOutlets) {
         if (this.liveOutlets.has(id)) continue;
         this.shotOutlets.delete(id);
-        this.outletPool.push(outlet);
+        if (this.outletPool.length < 128) this.outletPool.push(outlet);
       }
     }
     this.comicFx.render(paused ? 0 : dt, this.camera, this.effects);

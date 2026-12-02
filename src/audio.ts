@@ -196,7 +196,7 @@ export class Sound {
     const localId = listener?.id ?? 0;
     const local = e.owner === localId || e.target === localId;
     let v = 1;
-    if (!local && e.kind !== "finish") {
+    if (!local && e.kind !== "finish" && !e.kind.startsWith("supply-")) {
       if (
         !listener ||
         (e.kind !== "shot" &&
@@ -212,6 +212,12 @@ export class Sound {
       this.lastAmbient = now;
     }
     switch (e.kind) {
+      case "supply-drop":
+      case "supply-secured":
+        this.drop(460, 700, .13, .18);
+        this.drop(690, 900, .16, .13, .08);
+        this.spray("bubbles", .21, .14, 2100, 4200);
+        break;
       case "highlight":
         this.drop(520, 880, 0.14, 0.19);
         this.spray("wash", 0.16, 0.21, 1500, 3600);

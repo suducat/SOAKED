@@ -337,3 +337,9 @@ body[data-mode="result"] #overlay:not([hidden]):has(.duel-result) {
 }
 
 .deck-card .card-before { display: block; margin-bottom: .25em; color: #36566c; background: transparent; padding: 0; }
+
+.deck-card .card-stat { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .35rem; }
+.deck-card .card-stat > span { display: inline-flex; align-items: center; gap: .25rem; }
+.deck-card .card-before { display: inline; margin: 0; color: #556473; }
+.deck-card .card-stat i { font-style: normal; color: #385269; }
+.deck-card .card-after { padding: .05em .3em; border: 1px solid var(--quality); border-radius: .2rem; background: var(--quality); color: var(--quality-ink); white-space: nowrap; }

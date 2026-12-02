@@ -7,7 +7,7 @@ export const DIFFICULTY = {
 } as const;
 export type Difficulty = keyof typeof DIFFICULTY;
 
-export const SUPPLY = { x: 0, z: -1.9, time: 25, duration: 25, durability: 280, radius: 1.35, reward: 8, lastHit: 6 } as const;
+export const SUPPLY = { x: 0, z: -1.9, time: 25, duration: 25, durability: 700, radius: 1.35, reward: 10, lastHit: 8 } as const;
 export type Supply = Point & { durability: number; until: number; boost: [number, number] };
 
 export function supplyBoost(economy: readonly [number, number]): [number, number] {

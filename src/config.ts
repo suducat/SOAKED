@@ -75,19 +75,19 @@ export const GADGETS = {
   balloon: {
     name: "水球",
     description: "抛向瞄准点，爆开一圈水花",
-    cost: 30,
+    cost: 12,
     uses: 2,
   },
   soap: {
     name: "肥皂加速垫",
     description: "双方均可使用的滑行加速垫",
-    cost: 26,
+    cost: 10,
     uses: 2,
   },
   bubble: {
     name: "泡泡枪",
     description: "部署短时泡泡云，干扰附近视野",
-    cost: 29,
+    cost: 12,
     uses: 2,
   },
 } as const satisfies Record<Gadget, object>;
@@ -110,7 +110,7 @@ export function gearBenefit(id: Gear, level: number) {
   }
 }
 export const ECONOMY = {
-  startCoins: 25, knockout: 20, tankPerCoin: 3, transferRate: .04, transferCap: 4,
+  startCoins: 30, knockout: 22, tankPerCoin: 2.5, transferRate: .04, transferCap: 4,
   weaponCooldown: 30, stationRange: 2.15,
 } as const;
 export const RULES = {

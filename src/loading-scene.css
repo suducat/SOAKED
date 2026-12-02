@@ -23,6 +23,7 @@ body[data-mode="loading"] #overlay:not([hidden]) {
   object-position: var(--art-focus);
   opacity: 0;
 }
+.loading-scene[data-fit="contain"] .loading-illustration img { object-fit: contain; }
 .loading-scene[data-ready="true"] img { opacity: 1; transition: opacity 180ms ease-out; }
 .loading-scene[data-ready="true"][data-reduced="false"] img {
   will-change: transform;

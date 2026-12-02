@@ -1,0 +1,293 @@
+import { MAX_ROOM_MESSAGE, RECONNECT_MS, type Lobby, type RoomMessage, type Signal } from "./room-protocol.ts";
+
+const endpoint = import.meta.env.VITE_DUEL_URL as string | undefined;
+export const roomAvailable = !!endpoint && import.meta.env.MODE !== "offline";
+const REALTIME_LIMIT = 24_000;
+const RELIABLE_LIMIT = 256_000;
+const protocol = new URLSearchParams(location.search);
+
+type Peer = {
+  rtc: RTCPeerConnection;
+  live?: RTCDataChannel;
+  reliable?: RTCDataChannel;
+  pending: RTCIceCandidateInit[];
+  signals: Promise<void>;
+  ping?: number;
+  lastPong: number;
+};
+
+export class RoomLink {
+  private socket?: WebSocket;
+  private readonly peers = new Map<string, Peer>();
+  private readonly routeRtt = new Map<string, { rtt: number; jitter: number }>();
+  private retryTimer = 0;
+  private readonly heartbeat: number;
+  private retryUntil = 0;
+  private misses = 0;
+  private closed = false;
+  private token = "";
+  id = "";
+  code = "";
+  lobby?: Lobby;
+  ping?: number;
+  onPacket?: (from: string, packet: string) => void;
+  bytes = { sent: 0, received: 0 };
+  jitter = 0;
+  private lastRtt?: number;
+
+  constructor(room: string, private nickname: string, private receive: (data: RoomMessage, link: RoomLink) => void,
+    private ended: (reason: string) => void) {
+    this.heartbeat = window.setInterval(() => this.heart(), 1000);
+    if (room !== "create") {
+      try { this.token = sessionStorage.getItem("soaked.room." + room) ?? ""; } catch { /* optional */ }
+    }
+    try { this.connect(room); } catch (error) {
+      this.close();
+      throw error;
+    }
+  }
+
+  get host() { return !!this.id && this.lobby?.host === this.id; }
+  get me() { return this.lobby?.members.find(p => p.id === this.id); }
+  get reconnecting() { return !!this.retryUntil; }
+
+  private connect(room: string) {
+    const url = new URL(endpoint!, location.origin);
+    url.protocol = url.protocol === "https:" || url.protocol === "wss:" ? "wss:" : "ws:";
+    url.pathname = url.pathname.replace(/\/$/, "") + "/room/" + room;
+    url.search = "";
+    const ws = this.socket = new WebSocket(url);
+    ws.addEventListener("open", () => this.send({ type: "hello", nickname: this.nickname, token: this.token }));
+    ws.addEventListener("message", event => {
+      if (this.closed || ws !== this.socket || typeof event.data !== "string") return;
+      let data: RoomMessage;
+      try { data = JSON.parse(event.data); } catch { return; }
+      this.misses = 0;
+      if (data.type === "welcome") {
+        this.code = data.code;
+        this.id = data.id;
+        this.token = data.token;
+        this.retryUntil = 0;
+        this.retryTimer = 0;
+        try { sessionStorage.setItem("soaked.room." + this.code, data.token); } catch { /* optional */ }
+      } else if (data.type === "lobby") {
+        this.lobby = data.lobby;
+        this.updatePeers();
+      } else if (data.type === "ended") {
+        this.fail(data.reason);
+        return;
+      } else if (data.type === "signal") {
+        this.signal(data.from, data.signal);
+        return;
+      } else if (data.type === "relay") {
+        this.packet(data.from, data.packet);
+        return;
+      } else if (data.type === "pong") {
+        const rtt = performance.now() - data.sent;
+        if (Number.isFinite(rtt)) {
+          if (this.lastRtt !== undefined) this.jitter += (Math.abs(rtt - this.lastRtt) - this.jitter) * .2;
+          this.lastRtt = rtt;
+          this.ping = Math.round(rtt);
+        }
+      }
+      this.receive(data, this);
+    });
+    ws.addEventListener("close", ({ code }) => {
+      if (this.closed || ws !== this.socket) return;
+      if (this.code && !this.host && (this.reconnecting || code === 1006 || code === 1012 || code === 1013)) {
+        for (const id of this.peers.keys()) this.dropPeer(id);
+        this.retryUntil ||= Date.now() + RECONNECT_MS;
+        if (Date.now() < this.retryUntil) {
+          this.retryTimer = window.setTimeout(() => this.connect(this.code), 750);
+          return;
+        }
+      }
+      const reasons: Record<number, string> = {
+        4002: "昵称需包含 1～12 个可见字符。",
+        4004: "房间不存在或房主已离开。",
+        4008: "本设备的房间连接已被替换。",
+        4009: "房间已满。",
+        4010: "比赛已经开始或重连凭证已过期。",
+        4011: "房主已将你移出房间。",
+        4012: "房主已离开，比赛结束。",
+      };
+      this.fail(reasons[code] ?? "联机连接已断开。");
+    });
+  }
+
+  private heart() {
+    if (!this.reconnecting && ++this.misses > 14) {
+      this.socket?.close();
+      if (!this.code || this.host) this.fail("联机服务没有响应。");
+      else this.retryUntil = Date.now() + RECONNECT_MS;
+      return;
+    }
+    const now = performance.now();
+    this.send({ type: "ping", sent: now });
+    const peers = this.lobby?.members.filter(p => p.connected && p.id !== this.id &&
+      (this.host || p.id === this.lobby!.host)) ?? [];
+    const packet = JSON.stringify({ net: "ping", sent: now });
+    for (const { id } of peers) {
+      const live = this.peers.get(id)?.live;
+      if (live?.readyState === "open" && live.bufferedAmount < 1024) live.send(packet);
+      if (!this.direct(id) && this.lobby?.phase === "playing") this.peerSend(id, packet, true);
+    }
+  }
+
+  direct(id: string) {
+    const peer = this.peers.get(id);
+    return peer?.live?.readyState === "open" && peer.reliable?.readyState === "open" &&
+      performance.now() - peer.lastPong < 3500;
+  }
+
+  status() {
+    if (this.reconnecting) return "正在重连…";
+    if (!this.code || !this.lobby) return "正在连接…";
+    const peers = this.lobby.members.filter(p => p.id !== this.id && p.connected && (this.host || p.id === this.lobby!.host));
+    const direct = peers.filter(p => this.direct(p.id));
+    const rtts = peers.map(p => this.direct(p.id) ? this.peers.get(p.id)?.ping ?? this.ping : this.routeRtt.get(p.id)?.rtt ?? this.ping).filter((p): p is number => p !== undefined);
+    const rtt = rtts.length ? Math.max(...rtts) : this.ping;
+    const path = direct.length && direct.length === peers.length ? "P2P DIRECT" : direct.length ? "P2P DIRECT / CLOUD RELAY" : "CLOUD RELAY";
+    const jitter = Math.max(this.jitter, ...peers.map(p => this.routeRtt.get(p.id)?.jitter ?? 0));
+    return `${path} · Ping ${rtt === undefined ? "…" : rtt + " ms"}${(rtt ?? 0) > 200 || jitter > 65 ? " · 网络不稳定" : ""}`;
+  }
+
+  private updatePeers() {
+    if (!this.lobby) return;
+    const others = this.lobby.members.filter(p => p.connected && p.id !== this.id && (this.host || p.id === this.lobby!.host));
+    for (const id of this.peers.keys()) if (!others.some(p => p.id === id)) this.dropPeer(id);
+    if (this.host) for (const { id } of others) if (!this.peers.has(id)) this.newPeer(id, true);
+  }
+
+  private dropPeer(id: string) {
+    const peer = this.peers.get(id);
+    this.peers.delete(id);
+    this.routeRtt.delete(id);
+    peer?.rtc.close();
+  }
+
+  private newPeer(id: string, initiate: boolean) {
+    if (typeof RTCPeerConnection === "undefined" || import.meta.env.DEV && protocol.has("relay")) return;
+    const rtc = new RTCPeerConnection({ iceServers: [{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] }] });
+    const peer: Peer = { rtc, pending: [], signals: Promise.resolve(), lastPong: -Infinity };
+    this.peers.set(id, peer);
+    const signal = (data: Signal) => {
+      if (this.peers.get(id) === peer) this.send({ type: "signal", to: id, signal: data });
+    };
+    rtc.onicecandidate = e => { if (e.candidate) signal({ candidate: e.candidate.toJSON() }); };
+    rtc.ondatachannel = ({ channel }) => this.channel(id, peer, channel);
+    if (initiate) {
+      this.channel(id, peer, rtc.createDataChannel("live", { ordered: false, maxRetransmits: 0 }));
+      this.channel(id, peer, rtc.createDataChannel("reliable"));
+      peer.signals = rtc.setLocalDescription().then(() => {
+        if (rtc.localDescription) signal({ description: rtc.localDescription.toJSON() });
+      }).catch(() => {});
+    }
+    return peer;
+  }
+
+  private signal(id: string, signal: Signal) {
+    if (this.host ? !this.lobby?.members.some(p => p.id === id && p.connected) : id !== this.lobby?.host) return;
+    const peer = this.peers.get(id) ?? (!this.host ? this.newPeer(id, false) : undefined);
+    if (!peer) return;
+    peer.signals = peer.signals.then(async () => {
+      if (this.peers.get(id) !== peer) return;
+      if ("description" in signal) {
+        await peer.rtc.setRemoteDescription(signal.description);
+        for (const candidate of peer.pending.splice(0)) await peer.rtc.addIceCandidate(candidate).catch(() => {});
+        if (signal.description.type === "offer") {
+          await peer.rtc.setLocalDescription();
+          if (peer.rtc.localDescription) this.send({ type: "signal", to: id, signal: { description: peer.rtc.localDescription.toJSON() } });
+        }
+      } else if (peer.rtc.remoteDescription) {
+        await peer.rtc.addIceCandidate(signal.candidate);
+      } else if (peer.pending.length < 64) peer.pending.push(signal.candidate);
+    }).catch(() => {});
+  }
+
+  private channel(id: string, peer: Peer, channel: RTCDataChannel) {
+    if (channel.label === "live") peer.live = channel;
+    else if (channel.label === "reliable") peer.reliable = channel;
+    else { channel.close(); return; }
+    channel.addEventListener("message", event => {
+      if (this.peers.get(id) === peer && typeof event.data === "string") this.packet(id, event.data, peer);
+    });
+  }
+
+  private packet(from: string, packet: string, peer?: Peer) {
+    if (packet.length > MAX_ROOM_MESSAGE) return;
+    this.bytes.received += packet.length;
+    if (packet.startsWith('{"net"')) {
+      try {
+        const { net, sent } = JSON.parse(packet);
+        if (!Number.isFinite(sent)) return;
+        if (net === "ping") {
+          const pong = JSON.stringify({ net: "pong", sent });
+          if (peer?.live?.readyState === "open") peer.live.send(pong);
+          else if (this.socket?.readyState === WebSocket.OPEN) this.send({ type: "relay", to: from, packet: pong });
+        } else if (net === "pong") {
+          const rtt = Math.round(performance.now() - sent);
+          if (rtt < 0 || rtt > 15_000) return;
+          const previous = this.routeRtt.get(from);
+          this.routeRtt.set(from, { rtt, jitter: previous ? previous.jitter * .8 + Math.abs(rtt - previous.rtt) * .2 : 0 });
+          if (peer) {
+            peer.lastPong = performance.now();
+            peer.ping = rtt;
+          }
+        }
+      } catch { /* dropped */ }
+    } else this.onPacket?.(from, packet);
+  }
+
+  send(message: object) {
+    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
+  }
+
+  private transmit(id: string, packet: string, reliable: boolean) {
+    const peer = this.peers.get(id);
+    const channel = reliable ? peer?.reliable : peer?.live;
+    if (!channel || !this.direct(id)) return false;
+    if (channel.bufferedAmount >= (reliable ? RELIABLE_LIMIT : REALTIME_LIMIT)) return !reliable;
+    try { channel.send(packet); this.bytes.sent += packet.length; return true; }
+    catch { return false; }
+  }
+
+  peerSend(id: string, packet: string, reliable = false) {
+    if (!id || id === this.id || packet.length > MAX_ROOM_MESSAGE || this.transmit(id, packet, reliable)) return;
+    if ((this.socket?.bufferedAmount ?? Infinity) > (reliable ? RELIABLE_LIMIT : REALTIME_LIMIT)) return;
+    this.bytes.sent += packet.length;
+    this.send({ type: "relay", to: id, packet });
+  }
+
+  broadcast(packet: string) {
+    if (packet.length > MAX_ROOM_MESSAGE) return;
+    const peers = this.lobby?.members.filter(p => p.id !== this.id && p.connected) ?? [];
+    const direct = peers.filter(p => this.transmit(p.id, packet, false)).map(p => p.id);
+    if (direct.length === peers.length || (this.socket?.bufferedAmount ?? Infinity) > REALTIME_LIMIT) return;
+    this.bytes.sent += packet.length;
+    this.send({ type: "relay", to: "*", direct, packet });
+  }
+
+  forgetToken() {
+    if (!this.code) return;
+    try { sessionStorage.removeItem("soaked.room." + this.code); } catch { /* optional */ }
+  }
+
+  private fail(reason: string) {
+    this.forgetToken();
+    this.close();
+    this.ended(reason);
+  }
+
+  close(leave = false) {
+    if (leave) {
+      this.send({ type: "leave" });
+      this.forgetToken();
+    }
+    this.closed = true;
+    clearTimeout(this.retryTimer);
+    clearInterval(this.heartbeat);
+    for (const id of this.peers.keys()) this.dropPeer(id);
+    this.socket?.close();
+  }
+}
