@@ -4,6 +4,11 @@ import type { Team } from "./config.ts";
 
 export const SYNC_INTERVAL = 50;
 export const ROOM_CODE = /^[0-9]{6}$/;
+export function parseRoomCode(value: string) {
+  const code = value.normalize("NFKC").replace(/[\s-]+/g, "");
+  return ROOM_CODE.test(code) ? code : undefined;
+}
+
 export const INPUT_EDGES = ["press", "release", "slide", "reload", "interact", "skill"] as const;
 
 export function validLoadout(value: unknown): value is Loadout {

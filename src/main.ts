@@ -28,7 +28,7 @@ import { Thumbstick } from "./touch.ts";
 import type { View } from "./view.ts";
 import { Sound } from "./audio.ts";
 import { DuelLink, DuelSync, duelAvailable } from "./duel.ts";
-import { ROOM_CODE, type ServerMessage } from "./duel-protocol.ts";
+import { parseRoomCode, type ServerMessage } from "./duel-protocol.ts";
 import { poolRadii } from "./pool.ts";
 import { lobbyScene, loadoutScene, switchLoadoutMember } from "./front-scenes.ts";
 
@@ -385,7 +385,7 @@ function paintDuel() {
     <div class="dialog-top"><h1>好友单挑 <small>DUEL</small></h1>${btn("返回", "menu", "plain")}</div>
     <p id="duel-status" role="status"></p>
     <p id="duel-notice" role="status"></p>
-    ${joined ? `<p>房间码 <strong>${duelLink!.code}</strong></p>
+    ${joined ? `<p>房间码 <strong>${duelLink!.code}</strong> ${btn("复制房间码", "duel-copy", "plain")}</p>
       <label>角色 <select id="duel-crew" ${seat?.ready ? "disabled" : ""}>${options(CREW_IDS, duelLoadout.crew, (id) => CREW[id].name)}</select></label>
       <label>水具 <select id="duel-weapon" ${seat?.ready ? "disabled" : ""}>${options(Object.keys(WEAPONS) as Weapon[], duelLoadout.weapon, (id) => WEAPONS[id].name)}</select></label>
       <p>${duelLink!.seats.map((player, i) => {
@@ -394,8 +394,8 @@ function paintDuel() {
       }).join("　")}</p>
       ${btn(seat?.ready ? "取消准备" : "准备", "duel-ready", "primary")}
       ${btn("离开房间", "duel-leave", "plain")}`
-    : duelAvailable ? `<form id="duel-join"><label>六位房间码 <input id="duel-code" value="${duelCode}" inputmode="numeric" maxlength="6" pattern="[0-9]{6}" required ${duelLink ? "disabled" : ""}></label>
-      <button class="btn secondary" ${duelLink ? "disabled" : ""}>加入房间</button></form>
+    : duelAvailable ? `<form id="duel-join" novalidate><label>六位房间码 <input id="duel-code" value="${duelCode}" type="text" inputmode="numeric" autocomplete="off" maxlength="32" aria-describedby="duel-notice" ${duelLink ? "disabled" : ""}></label>
+      <button type="submit" class="secondary" ${duelLink ? "disabled" : ""}>加入房间</button></form>
       ${duelLink ? btn("取消", "duel-leave", "plain") : btn("创建房间", "duel-create", "primary")}` : ""}
     </section>`;
   write("duel-status", duelStatus());
@@ -444,11 +444,17 @@ function connectDuel(room: string) {
 overlay.addEventListener("submit", (event) => {
   if ((event.target as HTMLElement).id !== "duel-join") return;
   event.preventDefault();
-  const code = get<HTMLInputElement>("duel-code").value.trim();
-  if (ROOM_CODE.test(code)) {
-    duelCode = code;
-    connectDuel(code);
+  sound.init();
+  const field = get<HTMLInputElement>("duel-code");
+  const code = parseRoomCode(field.value);
+  if (!code) {
+    duelNotice = "请输入房主页面上显示的六位数字（包括开头的 0）。";
+    write("duel-notice", duelNotice);
+    field.focus();
+    return;
   }
+  duelCode = code;
+  connectDuel(code);
 });
 
 overlay.addEventListener("change", (event) => {
@@ -1151,6 +1157,19 @@ overlay.addEventListener("click", (e) => {
       duelNotice = "";
       go("duel");
       break;
+    case "duel-copy": {
+      const code = duelLink?.code;
+      if (!code) break;
+      void (async () => {
+        try {
+          await navigator.clipboard.writeText(code);
+          if (duelLink?.code === code) write("duel-notice", "房间码已复制。");
+        } catch {
+          if (duelLink?.code === code) write("duel-notice", "可以长按选中房间码后复制。");
+        }
+      })();
+      break;
+    }
     case "duel-create":
       connectDuel("create");
       break;
