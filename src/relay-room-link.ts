@@ -24,20 +24,24 @@ export class RelayRoomLink {
       this.close();
       ended(reason);
     };
-    let lastReply = performance.now();
+    let lastMessage = performance.now();
+    let lastCheck = lastMessage;
     this.timer = window.setInterval(() => {
       const now = performance.now();
-      if (now - lastReply > 20000) fail("中转连接超时，请检查网络后重新加入。");
+      // A busy renderer or suspended tab can resume before queued socket events run.
+      if (now - lastCheck > 5000) lastMessage = now;
+      lastCheck = now;
+      if (now - lastMessage > 20000) fail("中转连接超时，请检查网络后重新加入。");
       else if (this.lobby) this.write({ping: now});
     }, 2000);
     socket.onopen = () => this.write({room, nickname});
     socket.onmessage = event => {
       if (this.closed) return;
+      lastMessage = performance.now();
       const data = JSON.parse(event.data);
       this.bytes.received += event.data.length;
       if (typeof data.pong === "number") {
-        lastReply = performance.now();
-        const rtt = Math.round(lastReply - data.pong);
+        const rtt = Math.round(lastMessage - data.pong);
         if (this.ping !== undefined) this.jitter += (Math.abs(rtt - this.ping) - this.jitter) * .2;
         this.ping = rtt;
         receive({type: "pong", sent: data.pong}, this);
