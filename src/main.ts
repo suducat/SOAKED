@@ -1697,6 +1697,7 @@ function sample(): Input {
     x: joystick ? move.x : Number(keys.has("KeyD")) - Number(keys.has("KeyA")),
     z: joystick ? move.z : Number(keys.has("KeyS")) - Number(keys.has("KeyW")),
     aim: touchMode && match ? touchAim(match.player) : aim,
+    aimAngle: touchMode && touchDirection ? Math.atan2(touchDirection.z, touchDirection.x) : undefined,
     gadgetAim: throwBalloon ?? undefined,
     fire: fire || touchFiring,
     autoFill: settings.autoFill,
@@ -1863,6 +1864,10 @@ const tick = (now: number) => {
     if (!paused || match.time === 0)
       view.prepareCamera(paused ? 0 : renderDt, match, blend, poses?.[match.player.id]);
     const aimOrigin = poses?.[match.player.id] ?? match.player;
+    if (touchMode && match.online && !touchDirection && mode === "play") {
+      const angle = poses?.[match.player.id]?.angle ?? match.player.angle;
+      touchDirection = {x: Math.cos(angle), z: Math.sin(angle)};
+    }
     const aimPoint = touchMode ? touchAim(aimOrigin) : view.pick(mx, my);
     if (!paused) {
       const cursor = touchMode ? view.aimScreen(aimPoint) : undefined;

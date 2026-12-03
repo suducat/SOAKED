@@ -23,6 +23,7 @@ type Snapshot = {
   seq: number;
   tick: number;
   waiting?: boolean;
+  inputAck?: number[];
   clock: [number, number, number, boolean, number, Match["winner"]];
   scores: Match["scores"];
   actors: unknown[][];
@@ -41,7 +42,7 @@ type Snapshot = {
 };
 type Personal = { cards: (Offer | null)[]; weapons: Weapon[]; refresh: boolean; ready: boolean; round: number; version: number };
 type Payload =
-  | { k: "input-ticks"; ticks: WireInput[] }
+  | { k: "input-ticks"; ticks: WireInput[]; aimAngle?: number }
   | { k: "slow"; seq: number; values: unknown[][] }
   | { k: "edge"; id: number; value: Input }
   | { k: "action"; id: number; round: number; value: ShopAction }
@@ -55,6 +56,8 @@ type WireInput = [seq: number, x: number, z: number, aimX: number, aimZ: number,
 export type VisualPose = { x: number; z: number; vx: number; vz: number; angle: number };
 type PoseFrame = { tick: number; poses: VisualPose[]; warps: number[] };
 const TICK_MS = ROOM_STEP * 1000;
+const PREDICTION_TIMEOUT = 500;
+const PREDICTION_HISTORY = 72;
 const poseOf = ({ x, z, vx, vz, angle }: VisualPose): VisualPose => ({ x, z, vx, vz, angle });
 type Reliable = Extract<Payload, { id: number }>;
 
@@ -71,16 +74,19 @@ const sensiblePoint = (p: unknown): p is Position => !!p && typeof p === "object
 
 export class RoomSync {
   private readonly debug = typeof location !== "undefined" && new URLSearchParams(location.search).has("netdebug");
-  private readonly prediction = typeof location !== "undefined" && new URLSearchParams(location.search).get("netprediction") === "1";
+  private readonly prediction = typeof location !== "undefined" && new URLSearchParams(location.search).get("netprediction") !== "0";
   private lastInputKey = "";
   private lastControls = "";
   private aimSentAt = -Infinity;
   private nextInput = 0;
-  private readonly held = new Map<number, {input: Input; until: number}>();
+  private readonly held = new Map<number, {input: Input; until: number; seq: number}>();
   private input: Input = { ...neutral };
   private readonly remoteEdges = new Map<number, Input[]>();
   private readonly roomInputs = new Map<number, Input>();
+  private readonly receivedInputs: number[] = [];
   private readonly applied: number[] = [];
+  private readonly pendingInputs: {seq: number; input: Input}[] = [];
+  private pendingSlide = false;
   private readonly warps: number[] = [];
   private readonly lastWarps: number[] = [];
   private readonly players: Map<string, number>;
@@ -249,11 +255,11 @@ export class RoomSync {
         for (const tick of data.ticks) {
           if (!Array.isArray(tick) || tick.length !== 6) continue;
           const [seq, x, z, aimX, aimZ, flags] = tick;
-          if (!Number.isSafeInteger(seq) || seq <= (this.applied[actorId] ?? 0) || !Number.isInteger(flags) || flags < 0 || flags > 3) continue;
-          const input = {...neutral, x, z, aim: {x: aimX, z: aimZ}, fire: !!(flags & 1), autoFill: !!(flags & 2)};
+          if (!Number.isSafeInteger(seq) || seq <= (this.receivedInputs[actorId] ?? 0) || !Number.isInteger(flags) || flags < 0 || flags > 3) continue;
+          const input = {...neutral, x, z, aim: {x: aimX, z: aimZ}, aimAngle: data.aimAngle, fire: !!(flags & 1), autoFill: !!(flags & 2)};
           if (!validInput(input)) continue;
-          this.held.set(actorId, {input, until: this.clock() + 180});
-          this.applied[actorId] = seq;
+          this.held.set(actorId, {input, seq, until: this.clock() + 240});
+          this.receivedInputs[actorId] = seq;
           this.metrics.inputReceived++;
         }
       }
@@ -357,13 +363,16 @@ export class RoomSync {
         } else {
           this.roomInputs.clear();
           for (const [id, held] of this.held) {
-            if (now <= held.until && this.match.countdown <= 0) this.roomInputs.set(id, held.input);
+            if (now <= held.until && this.match.countdown <= 0) {
+              this.roomInputs.set(id, held.input);
+              this.applied[id] = held.seq;
+            }
             else {this.held.delete(id); this.metrics.inputUnderflow++;}
           }
           for (const [id, queue] of this.remoteEdges) {
             const edge = queue.shift();
             if (!edge) continue;
-            const controls = { ...(this.roomInputs.get(id) ?? neutral), aim: edge.aim };
+            const controls = { ...(this.roomInputs.get(id) ?? neutral), aim: edge.aim, aimAngle: edge.aimAngle };
             keepEdges(controls, edge);
             this.roomInputs.set(id, controls);
           }
@@ -381,32 +390,38 @@ export class RoomSync {
       }
       if (now >= this.nextSnapshot || this.match.winner !== null) this.flush(now);
     } else if (this.match.winner === null) {
-      if ((this.awaitingState || now - this.receivedAt > 650) && now >= this.nextRequest) {
+      if ((this.awaitingState || now - this.receivedAt > 1200) && now >= this.nextRequest) {
         this.nextRequest = now + 500;
         this.sendControl(this.link.lobby!.host, { k: "sync", version: 2 });
       }
-      if (this.awaitingState || now - this.receivedAt > 250) {
-        this.predicted = undefined; this.accumulator = 0;
-        this.snapshotIssue ||= "网络不稳定，等待房主状态…";
-        return;
-      }
+      if (this.awaitingState) return;
+      const stalled = now - this.receivedAt > PREDICTION_TIMEOUT;
+      if (stalled) this.snapshotIssue ||= "网络不稳定，等待房主状态…";
       if (inputEdges.some(key => input[key]))
         this.reliable(this.link.lobby!.host, {k: "edge", id: ++this.id + this.inputOffset * 1000, value: input});
-      const key = `${input.x},${input.z},${Math.round(input.aim.x * 20)},${Math.round(input.aim.z * 20)},${+input.fire},${+!!input.autoFill}`;
+      const aimKey = input.aimAngle === undefined
+        ? `${Math.round(input.aim.x * 20)},${Math.round(input.aim.z * 20)}`
+        : Math.round(input.aimAngle * 100);
+      const key = `${input.x},${input.z},${aimKey},${+input.fire},${+!!input.autoFill}`;
       const controls = `${input.x},${input.z},${+input.fire},${+!!input.autoFill}`;
-      if (controls !== this.lastControls || key !== this.lastInputKey && now - this.aimSentAt >= 33 || now >= this.nextInput) {
+      if (input.slide || controls !== this.lastControls || key !== this.lastInputKey && now - this.aimSentAt >= 33 || now >= this.nextInput) {
         this.lastControls = controls; this.aimSentAt = now;
-        this.lastInputKey = key; this.nextInput = now + 75;
+        this.lastInputKey = key; this.nextInput = now + 60;
         const seq = this.inputOffset * 1000 + ++this.clientTick;
-        this.link.peerSend(this.link.lobby!.host, this.encode({k: "input-ticks", ticks: [[seq, input.x, input.z, input.aim.x, input.aim.z, +input.fire | (input.autoFill ? 2 : 0)]]}));
+        this.link.peerSend(this.link.lobby!.host, this.encode({k: "input-ticks", aimAngle: input.aimAngle, ticks: [[seq, input.x, input.z, input.aim.x, input.aim.z, +input.fire | (input.autoFill ? 2 : 0)]]}));
         this.metrics.inputSent++;
       }
-      if (this.prediction && this.predicted && this.match.countdown <= 0 && this.match.shop.phase === "play") {
+      if (!stalled && this.predicted && this.match.countdown <= 0 && this.match.shop.phase === "play") {
+        this.pendingSlide ||= input.slide;
         this.accumulator = Math.min(this.accumulator + elapsed, 5 * ROOM_STEP);
         while (this.accumulator >= ROOM_STEP) {
           this.accumulator -= ROOM_STEP;
           this.predictAt += ROOM_STEP;
-          this.match.predictActor(this.predicted, ROOM_STEP, input, this.predictAt);
+          const step = {...input, slide: this.pendingSlide};
+          this.pendingSlide = false;
+          this.match.predictActor(this.predicted, ROOM_STEP, step, this.predictAt);
+          this.pendingInputs.push({seq: this.inputOffset * 1000 + this.clientTick, input: step});
+          if (this.pendingInputs.length > PREDICTION_HISTORY) this.pendingInputs.shift();
         }
       }
 
@@ -438,6 +453,7 @@ export class RoomSync {
     ]);
     return {
       seq: ++this.seq, tick: this.serverTick, waiting: this.joining,
+      inputAck: this.applied.slice(),
       clock: [m.time, m.round, m.remaining, m.surge, m.countdown, m.winner],
       scores: m.scores, actors, shots,
       skills: m.actors.map(a => skillFields.map(key => {
@@ -621,14 +637,29 @@ export class RoomSync {
     m.supply = value.supply;
     if (this.prediction) {
       const p = m.player, prior = this.predicted;
-      const dx = prior ? prior.x + this.correction.x - p.x : 0;
-      const dz = prior ? prior.z + this.correction.z - p.z : 0;
-      this.predicted = {...p, previous: {...p.previous}, clips: [...p.clips], skill: {...p.skill}};
+      const ack = value.inputAck ? value.inputAck[p.id] ?? 0 : undefined;
+      const reset = localWarp || p.out || m.countdown > 0 || m.shop.phase !== "play" || m.winner !== null;
+      const next = {...p, previous: {...p.previous}, clips: [...p.clips], skill: {...p.skill},
+        clockwork: p.clockwork && {...p.clockwork}};
       this.predictAt = m.time;
+      if (reset || !Number.isSafeInteger(ack)) {
+        this.pendingInputs.length = 0;
+        this.pendingSlide = false;
+        this.accumulator = 0;
+      } else {
+        while (this.pendingInputs.length && this.pendingInputs[0].seq <= ack!) this.pendingInputs.shift();
+        for (const step of this.pendingInputs) {
+          this.predictAt += ROOM_STEP;
+          m.predictActor(next, ROOM_STEP, step.input, this.predictAt);
+        }
+      }
+      this.predicted = next;
+      const dx = prior ? prior.x + this.correction.x - next.x : 0;
+      const dz = prior ? prior.z + this.correction.z - next.z : 0;
       const error = Math.hypot(dx, dz);
       this.metrics.error = error;
       this.metrics.maxError = Math.max(this.metrics.maxError, error);
-      if (localWarp || p.out || error > 8) {this.correction.x = this.correction.z = 0; this.metrics.resets++;}
+      if (reset || error > 8) {this.correction.x = this.correction.z = 0; this.metrics.resets++;}
       else {this.correction.x = dx; this.correction.z = dz;}
     }
     this.metrics.applyMs += (this.debug ? performance.now() : 0) - started;
@@ -665,7 +696,8 @@ export class RoomSync {
     const t = b.tick > a.tick ? Math.min(1, (this.renderTick - a.tick) / (b.tick - a.tick)) : 0;
     const ahead = a === latest && this.match.shop.phase === "play" && !this.match.countdown && this.match.winner === null
       ? Math.min(.1, (this.renderTick - latest.tick) * ROOM_STEP) : 0;
-    const decay = Math.exp(-dt * 9);
+    const fresh = now - this.receivedAt <= PREDICTION_TIMEOUT;
+    const decay = fresh ? Math.exp(-dt * 9) : 1;
     this.correction.x *= decay;
     this.correction.z *= decay;
     for (let i = 0; i < a.poses.length; i++) {
@@ -679,9 +711,9 @@ export class RoomSync {
       const angle = right.angle - left.angle;
       visual.angle = left.angle + Math.atan2(Math.sin(angle), Math.cos(angle)) * mix;
     }
-    if (this.predicted && now - this.receivedAt <= 250) {
+    if (this.predicted) {
       const p = this.predicted, visual = this.visual[p.id];
-      const partial = now - this.receivedAt <= 250 ? Math.min(ROOM_STEP, Math.max(0, (now - this.updatedAt) / 1000 + this.accumulator)) : 0;
+      const partial = fresh ? Math.min(ROOM_STEP, Math.max(0, (now - this.updatedAt) / 1000 + this.accumulator)) : 0;
       visual.x = p.x + this.correction.x + p.vx * Math.max(0, partial);
       visual.z = p.z + this.correction.z + p.vz * Math.max(0, partial);
       visual.vx = p.vx;
@@ -697,7 +729,7 @@ export class RoomSync {
 
   close() {
     this.link.onPacket = undefined;
-    this.held.clear(); this.remoteEdges.clear(); this.timeline.length = 0;
+    this.held.clear(); this.remoteEdges.clear(); this.timeline.length = 0; this.pendingInputs.length = 0;
     this.shotCache.clear(); this.seen.clear(); this.seenGaps.clear(); this.activeShots.clear(); this.initialized.clear();
     this.privateLast.clear(); this.visual.length = 0; this.important.length = this.effects.length = 0; this.predicted = undefined;
   }

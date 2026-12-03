@@ -692,7 +692,7 @@ export class View {
     this.camera.position.set(
       this.focus.x +
         Math.sin(this.clock * 48) * j -
-        Math.cos(p?.angle ?? 0) * kick,
+        Math.cos(motion.angle) * kick,
       this.focus.y +
         Math.sin(pitch) * this.distance +
         Math.cos(this.clock * 39) * j * 0.54,

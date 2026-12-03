@@ -337,7 +337,7 @@ test("持续输入租期、释放、迟到包与断流冻结（纯插值和轻�
   const setup = {game: "lease", mode: "team", difficulty: "competitive", players} as const;
   const members = players.map(p => ({id: p.member, connected: true}));
   for (const prediction of [false, true]) {
-    Object.defineProperty(globalThis, "location", {value: {search: prediction ? "?netprediction=1" : ""}, configurable: true});
+    Object.defineProperty(globalThis, "location", {value: {search: prediction ? "" : "?netprediction=0"}, configurable: true});
     let now = 10, deliver = true;
     const links = new Map<string, import("../src/room-link.ts").RoomLink>();
     const connect = (id: string) => {
@@ -365,4 +365,51 @@ test("持续输入租期、释放、迟到包与断流冻结（纯插值和轻�
     h.close(); g.close();
   }
   Reflect.deleteProperty(globalThis, "location");
+});
+
+test("800ms 往返延迟下访客在房主收到按键前移动，触屏朝向与延迟坐标无关", async t => {
+  const { RoomSync } = await import("../src/room-sync.ts");
+  Object.defineProperty(globalThis, "location", {value: {search: ""}, configurable: true});
+  t.after(() => Reflect.deleteProperty(globalThis, "location"));
+  const players = [{...player(0, 0), member: "host"}, {...player(1, 1), member: "guest"}];
+  const setup = {game: "responsive", mode: "duel", difficulty: "competitive", players} as const;
+  const members = players.map(p => ({id: p.member, connected: true}));
+  const links = new Map<string, import("../src/room-link.ts").RoomLink>();
+  const packets: {due: number; from: string; to: string; raw: string}[] = [];
+  let now = 0;
+  function connect(id: string) {
+    const send = (to: string, raw: string) => packets.push({due: now + 400, from: id, to, raw});
+    const link = {id, host: id === "host", lobby: {host: "host", members}, peerSend: send,
+      broadcast: (raw: string) => send("guest", raw), send() {}} as unknown as import("../src/room-link.ts").RoomLink;
+    links.set(id, link);
+    return link;
+  }
+  const host = new RoomSync(connect("host"), setup, Match.createRoom(players, 0, "competitive", true), () => {}, () => {}, () => now);
+  const guest = new RoomSync(connect("guest"), setup, Match.createRoom(players, 1, "competitive", true), () => {}, () => {}, () => now);
+  host.start(now); guest.start(now);
+  function step(count: number, z = 0, aimAngle?: number) {
+    for (let i = 0; i < count; i++) {
+      now += 1000 / 60;
+      while (packets[0]?.due <= now) {
+        const packet = packets.shift()!;
+        links.get(packet.to)!.onPacket?.(packet.from, packet.raw);
+      }
+      guest.advance(now, {...neutral, z, aimAngle});
+      host.advance(now, neutral);
+      guest.renderPoses(now);
+    }
+  }
+  step(120);
+  assert.equal(guest.joining, false);
+  const initialPose = {...guest.renderPoses(now)![1]};
+  const initialHostZ = host.match.actors[1].z;
+  step(3, 1, 1.25);
+  const predicted = guest.renderPoses(now)![1];
+  assert.ok(Math.abs(predicted.z - initialPose.z) > .01);
+  assert.equal(predicted.angle, 1.25);
+  assert.equal(host.match.actors[1].z, initialHostZ);
+  step(36, 1, 1.25);
+  assert.equal(host.match.actors[1].angle, 1.25);
+  step(72, 0, 1.25);
+  assert.ok(Math.abs(guest.renderPoses(now)![1].z - host.match.actors[1].z) < .5);
 });

@@ -199,6 +199,7 @@ export interface Input {
   x: number;
   z: number;
   aim: Point;
+  aimAngle?: number;
   fire: boolean;
   press: boolean;
   release: boolean;
@@ -1243,7 +1244,8 @@ export class Match {
     a.swap = Math.max(0, a.swap - dt);
     a.slideCd = Math.max(0, a.slideCd - dt);
     a.boost = Math.max(0, a.boost - dt);
-    if (distance2(a, i.aim) > 0.01)
+    if (i.aimAngle !== undefined) a.angle = i.aimAngle;
+    else if (distance2(a, i.aim) > 0.01)
       a.angle = Math.atan2(i.aim.z - a.z, i.aim.x - a.x);
     if (a.skill.stun > this.time) {
       if (a.clockwork) {
@@ -1857,7 +1859,8 @@ export class Match {
     a.boost = Math.max(0, a.boost - dt);
     a.swap = Math.max(0, a.swap - dt);
     a.shot = a.shot <= dt + 1e-7 ? 0 : a.shot - dt;
-    if (distance2(a, input.aim) > .01) a.angle = Math.atan2(input.aim.z - a.z, input.aim.x - a.x);
+    if (input.aimAngle !== undefined) a.angle = input.aimAngle;
+    else if (distance2(a, input.aim) > .01) a.angle = Math.atan2(input.aim.z - a.z, input.aim.x - a.x);
     if (a.skill.stun > time) {
       a.vx *= Math.exp(-16 * dt);
       a.vz *= Math.exp(-16 * dt);

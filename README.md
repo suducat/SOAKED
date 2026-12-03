@@ -48,7 +48,7 @@ npm start
 
 **沿用 GitHub Pages**：在仓库 Actions variables 设置 `VITE_ROOM_URL=wss://你的中转域名/room`，然后重新运行 Pages 工作流。只使用 Pages 时网页素材仍从 GitHub 下载。未配置变量的 Pages 构建保留旧版 PeerJS；中转房间和 PeerJS 房间码不互通。
 
-房主浏览器负责算比赛，WebSocket 服务负责转发。大厅 Ping 测的是当前设备到中转的往返延迟。想看快照、帧率和输入统计，可以在网址后加 `?netdebug`。
+房主浏览器负责算比赛，WebSocket 服务负责转发。大厅 Ping 测的是当前设备到中转的往返延迟。 访客在本机先显示移动和瞄准，随后用房主状态校正。命中与比分仍由房主计算。想看快照、帧率和输入统计，可以在网址后加 `?netdebug`。
 
 ## 操作
 

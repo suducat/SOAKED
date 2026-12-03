@@ -20,6 +20,7 @@ export function validInput(value: unknown): value is Input {
   const input = value as Input;
   return [input.x, input.z].every((n) => Number.isFinite(n) && Math.abs(n) <= 1) &&
     !!input.aim && [input.aim.x, input.aim.z].every((n) => Number.isFinite(n) && Math.abs(n) <= 256) &&
+    (input.aimAngle === undefined || Number.isFinite(input.aimAngle) && Math.abs(input.aimAngle) <= Math.PI) &&
     ["fire", ...INPUT_EDGES.filter((key) => key !== "skill")].every((key) =>
       typeof input[key as keyof Input] === "boolean",
     ) && (input.skill === undefined || typeof input.skill === "boolean") &&
