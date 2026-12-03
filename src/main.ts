@@ -30,8 +30,8 @@ import type { Event, Input } from "./game.ts";
 import { Thumbstick } from "./touch.ts";
 import type { View } from "./view.ts";
 import { Sound } from "./audio.ts";
-import { parseRoomCode } from "./duel-protocol.ts";
-import { RoomLink, roomAvailable, lanRoom } from "./room-link.ts";
+import { parseRoomCode } from "./network-validation.ts";
+import { RoomLink, roomAvailable } from "./room-link.ts";
 import { escapeText, nicknameValue, type RoomMessage } from "./room-protocol.ts";
 import { RoomSync } from "./room-sync.ts";
 import { roomScene } from "./room-ui.ts";
@@ -148,7 +148,7 @@ try {
 let duelLink: RoomLink | undefined;
 let duelSync: RoomSync | undefined;
 const verboseRoom = new URLSearchParams(location.search).has("netdebug");
-const debugRoom = lanRoom || verboseRoom;
+const debugRoom = verboseRoom;
 let duelNotice = "";
 let duelTimer = 0;
 let duelCode = "";
@@ -395,7 +395,7 @@ function endDuel(reason: string) {
 }
 
 function duelStatus() {
-  return duelLink?.status() ?? (roomAvailable ? "创建房间或输入好友的房间码。" : "当前版本尚未配置联机服务。");
+  return (duelSync?.snapshotIssue ? duelSync.snapshotIssue + " · " : "") + (duelLink?.status() ?? (roomAvailable ? "创建房间或输入好友的房间码。" : "离线版本不提供好友联机。"));
 }
 
 function paintDuel() {
@@ -1850,7 +1850,7 @@ const tick = (now: number) => {
     mode === "loading";
   if (debugRoom && duelSync) {
     duelSync.recordFrame(realElapsed);
-    roomDebug(now, duelSync, duelLink, lanRoom && !verboseRoom);
+    roomDebug(now, duelSync, duelLink);
   }
   const poses = duelSync?.renderPoses(now);
   const blend = playingDuel ? duelSync!.blend(performance.now()) : acc / FIXED_STEP;

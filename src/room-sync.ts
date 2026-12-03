@@ -1,16 +1,17 @@
 import { type Weapon } from "./config.ts";
 import { neutral, type Actor, type CrewState, type Event, type Input, type Match } from "./game.ts";
-import { validInput } from "./duel-protocol.ts";
+import { validInput } from "./network-validation.ts";
 import type { RoomLink } from "./room-link.ts";
 import { importantEvent, inputEdges, MAX_ROOM_MESSAGE, ROOM_STEP, type RoomSetup, type ShopAction } from "./room-protocol.ts";
 import { type Offer } from "./shop.ts";
 
 const actorFields = [
-  "x", "z", "angle", "vx", "vz", "weapon", "clips", "clip", "wet", "momentum", "momentumUntil", "burstUntil",
-  "slowUntil", "out", "protectedUntil", "pack", "gadget", "uses",
+  "x", "z", "angle", "vx", "vz", "wet", "momentum", "momentumUntil", "burstUntil",
+  "slowUntil", "out", "protectedUntil",
   "charge", "dry", "shot", "slide", "slideCd", "slideAngle", "boost", "fill", "fillProgress", "swap", "swapFrom",
   "hose", "hoseUntil", "clockwork",
 ] as const satisfies readonly (keyof Actor)[];
+const mediumFields = ["weapon", "clips", "clip", "pack", "gadget", "uses"] as const;
 const slowFields = ["weaponReady", "resistance", "coins", "gearLevels", "skillLevels", "weaponLevels", "stats"] as const;
 const skillFields = [
   "ready", "stun", "shield", "swift", "markedBy", "markUntil", "inWater", "waterContact", "waterReady",
@@ -26,6 +27,7 @@ type Snapshot = {
   scores: Match["scores"];
   actors: unknown[][];
   skills: (number | boolean | null)[][];
+  medium?: unknown[][];
   slow?: unknown[][];
   shots: [number, number, number, number, number, number, number, number, Match["shots"][number]["kind"]][];
   beams: Match["beams"];
@@ -33,7 +35,6 @@ type Snapshot = {
   balloons: Match["balloons"];
   supply?: Match["supply"];
   hoses: number[];
-  applied: number[];
   warps: number[];
   effects: Event[];
   shop?: ["buy" | "ready", number];
@@ -44,7 +45,6 @@ type Payload =
   | { k: "slow"; seq: number; values: unknown[][] }
   | { k: "edge"; id: number; value: Input }
   | { k: "action"; id: number; round: number; value: ShopAction }
-  | { k: "ack"; id: number }
   | { k: "events"; id: number; values: Event[] }
   | { k: "state"; value: Snapshot }
   | { k: "final"; id: number; value: Snapshot; personal?: Personal }
@@ -52,14 +52,11 @@ type Payload =
   | { k: "sync"; version: 2 }
   | { k: "applied-state"; seq: number };
 type WireInput = [seq: number, x: number, z: number, aimX: number, aimZ: number, flags: number];
-type InputTick = { seq: number; input: Input };
 export type VisualPose = { x: number; z: number; vx: number; vz: number; angle: number };
 type PoseFrame = { tick: number; poses: VisualPose[]; warps: number[] };
-const MAX_HISTORY = 120;
 const TICK_MS = ROOM_STEP * 1000;
 const poseOf = ({ x, z, vx, vz, angle }: VisualPose): VisualPose => ({ x, z, vx, vz, angle });
 type Reliable = Extract<Payload, { id: number }>;
-type Pending = { packet: string; peer: string; sent: number; expiry: number };
 
 const keepEdges = (target: Input, source: Input) => {
   for (const key of inputEdges) if (source[key]) target[key] = true;
@@ -73,16 +70,20 @@ const sensiblePoint = (p: unknown): p is Position => !!p && typeof p === "object
   ["x", "z"].every(key => Number.isFinite((p as Record<string, number>)[key]) && Math.abs((p as Record<string, number>)[key]) <= 256);
 
 export class RoomSync {
+  private readonly debug = typeof location !== "undefined" && new URLSearchParams(location.search).has("netdebug");
+  private readonly prediction = typeof location !== "undefined" && new URLSearchParams(location.search).get("netprediction") === "1";
+  private lastInputKey = "";
+  private lastControls = "";
+  private aimSentAt = -Infinity;
+  private nextInput = 0;
+  private readonly held = new Map<number, {input: Input; until: number}>();
   private input: Input = { ...neutral };
-  private readonly remote = new Map<number, Map<number, Input>>();
   private readonly remoteEdges = new Map<number, Input[]>();
   private readonly roomInputs = new Map<number, Input>();
-  private readonly expected: number[] = [];
   private readonly applied: number[] = [];
   private readonly warps: number[] = [];
   private readonly lastWarps: number[] = [];
   private readonly players: Map<string, number>;
-  private readonly pending = new Map<number, Pending>();
   private readonly seen = new Map<string, Set<number>>();
   private readonly privateLast = new Map<string, string>();
   private privateVersion = 0;
@@ -97,6 +98,7 @@ export class RoomSync {
   private nextRequest = 0;
   private nextSnapshot = 0;
   private nextPrivate = 0;
+  private nextMedium = 0;
   private slowDirty = true;
   private stageKey = "";
   private hostWaiting = false;
@@ -118,7 +120,6 @@ export class RoomSync {
   private accumulator = 0;
   private important: Event[] = [];
   private effects: Event[] = [];
-  private history: InputTick[] = [];
   private predicted?: Actor;
   private correction = { x: 0, z: 0 };
   private lastFrame?: Snapshot;
@@ -185,8 +186,7 @@ export class RoomSync {
       if (!connected) {
         this.initialized.delete(p.member);
         this.obsoleteGuests.delete(p.member);
-        this.remote.delete(p.id);
-        delete this.expected[p.id];
+        this.held.delete(p.id);
         this.remoteEdges.delete(p.id);
         this.privateLast.delete(p.member);
       }
@@ -216,19 +216,7 @@ export class RoomSync {
   private reliable(peer: string, body: Reliable) {
     const packet = this.encode(body);
     if (packet.length > MAX_ROOM_MESSAGE) return;
-    const now = this.clock();
-    if (this.pending.size >= 512) this.pending.delete(this.pending.keys().next().value!);
-    this.pending.set(body.id, { peer, packet, sent: now, expiry: now + (body.k === "edge" ? 1800 : 15_000) });
     this.link.peerSend(peer, packet, true);
-  }
-  private retry(now: number) {
-    for (const [id, p] of this.pending) {
-      if (now >= p.expiry) this.pending.delete(id);
-      else if (now - p.sent >= 1200 && this.link.lobby?.members.some(m => m.id === p.peer && m.connected)) {
-        p.sent = now;
-        this.link.peerSend(p.peer, p.packet, true);
-      }
-    }
   }
 
   private receive(from: string, raw: string) {
@@ -236,17 +224,13 @@ export class RoomSync {
     if (actorId === undefined || from === this.link.id || !this.link.lobby?.members.some(m => m.id === from && m.connected) ||
         !this.host && from !== this.link.lobby?.host) return;
     const began = this.clock();
-    const parseAt = performance.now();
+    const parseAt = (this.debug ? performance.now() : 0);
     let data: Payload & { game?: string };
     try { data = JSON.parse(raw); } catch { return; }
     if (data?.game !== this.game) return;
     if (data.k === "state") {
-      this.metrics.decodeMs += performance.now() - parseAt;
+      this.metrics.decodeMs += (this.debug ? performance.now() : 0) - parseAt;
       this.metrics.decoded++;
-    }
-    if (data.k === "ack") {
-      if (this.pending.get(data.id)?.peer === from) this.pending.delete(data.id);
-      return;
     }
     if (this.host) {
       if (data.k === "applied-state" && Number.isSafeInteger(data.seq) && data.seq > 0 && data.seq <= this.seq)
@@ -258,29 +242,22 @@ export class RoomSync {
       }
       if (data.k === "sync" && this.lastFrame) {
         if (this.finished) this.sendFinal(from, this.lastFrame);
-        else this.sendControl(from, { k: "state", value: { ...this.lastFrame, slow: this.slowState(), effects: [] } });
+        else this.sendControl(from, { k: "state", value: { ...this.lastFrame, slow: this.slowState(), medium: this.mediumState(), effects: [] } });
         this.sendPersonal(from, true);
       }
       if (data.k === "input-ticks" && Array.isArray(data.ticks) && data.ticks.length <= 8) {
-        let queue = this.remote.get(actorId);
-        if (!queue) this.remote.set(actorId, queue = new Map());
         for (const tick of data.ticks) {
           if (!Array.isArray(tick) || tick.length !== 6) continue;
           const [seq, x, z, aimX, aimZ, flags] = tick;
-          if (!Number.isSafeInteger(seq) || seq <= (this.applied[actorId] ?? 0) || queue.has(seq) ||
-              !Number.isInteger(flags) || flags < 0 || flags > 7) continue;
-          const input = { ...neutral, x, z, aim: { x: aimX, z: aimZ },
-            fire: !!(flags & 1), autoFill: !!(flags & 2), slide: !!(flags & 4) };
+          if (!Number.isSafeInteger(seq) || seq <= (this.applied[actorId] ?? 0) || !Number.isInteger(flags) || flags < 0 || flags > 3) continue;
+          const input = {...neutral, x, z, aim: {x: aimX, z: aimZ}, fire: !!(flags & 1), autoFill: !!(flags & 2)};
           if (!validInput(input)) continue;
-          queue.set(seq, input);
+          this.held.set(actorId, {input, until: this.clock() + 180});
+          this.applied[actorId] = seq;
           this.metrics.inputReceived++;
         }
-        if (queue.size > 24) {
-          const sorted = [...queue.keys()].sort((a, b) => a - b);
-          for (const seq of sorted.slice(0, -8)) queue.delete(seq);
-          this.expected[actorId] = sorted.at(-8)!;
-        }
       }
+
       if (data.k === "edge" && validInput(data.value) && typeof data.value.gadget === "boolean" && this.once(from, data.id)) {
         let queue = this.remoteEdges.get(actorId);
         if (!queue) this.remoteEdges.set(actorId, queue = []);
@@ -320,11 +297,11 @@ export class RoomSync {
       return;
     }
     if (!Number.isSafeInteger(value.seq) || !Array.isArray(value.clock) || value.clock.length !== 6 || !Number.isFinite(value.clock[4]) ||
-        !Array.isArray(value.shots) || !Array.isArray(value.applied) || !Array.isArray(value.warps) ||
+        !Array.isArray(value.shots) || !Array.isArray(value.warps) ||
         !Array.isArray(value.effects) || !Array.isArray(value.actors) || !Array.isArray(value.skills) ||
         value.actors?.length !== this.match.actors.length ||
         value.skills?.length !== this.match.actors.length ||
-        !value.actors.every(fields => Array.isArray(fields) && Array.isArray(fields[6]))) {
+        !value.actors.every(fields => Array.isArray(fields) && fields.length === actorFields.length)) {
       this.metrics.rejected++;
       this.snapshotIssue = "收到不完整的比赛状态，正在重新同步";
       return;
@@ -346,7 +323,7 @@ export class RoomSync {
 
   private once(peer: string, id: number) {
     if (!Number.isSafeInteger(id) || id < 1) return false;
-    this.link.peerSend(peer, this.encode({ k: "ack", id }), true);
+
     let seen = this.seen.get(peer);
     if (!seen) this.seen.set(peer, seen = new Set());
     if (seen.has(id)) return false;
@@ -359,14 +336,14 @@ export class RoomSync {
     if (!this.started) return;
     const elapsed = Math.min(.1, Math.max(0, (now - this.updatedAt) / 1000));
     this.updatedAt = now;
-    this.retry(now);
+
     if (this.host) {
       if (this.finished) return;
       const previous = this.input;
       this.input = { ...input };
       keepEdges(this.input, previous);
       this.accumulator = Math.min(this.accumulator + elapsed, 5 * ROOM_STEP);
-      const started = performance.now();
+      const started = (this.debug ? performance.now() : 0);
       let steps = 0;
       while (this.accumulator >= ROOM_STEP && this.match.winner === null) {
         if (this.waitingForGuests && this.match.time === 0) {
@@ -375,32 +352,13 @@ export class RoomSync {
           continue;
         }
         if (this.match.shop.phase !== "play") {
-          this.remoteEdges.clear();
-          for (const [id, queue] of this.remote) { queue.clear(); delete this.expected[id]; }
+          this.remoteEdges.clear(); this.held.clear();
           this.match.advanceRoomShop(ROOM_STEP);
         } else {
           this.roomInputs.clear();
-          for (const [id, queue] of this.remote) {
-            if (this.match.countdown > 0) {
-              queue.clear();
-              continue;
-            }
-            const first = queue.size ? Math.min(...queue.keys()) : undefined;
-            if (this.expected[id] === undefined && queue.size < 3) continue;
-            const seq = this.expected[id] ?? first!;
-            const remote = queue.get(seq);
-            if (remote) {
-              this.roomInputs.set(id, remote);
-              queue.delete(seq);
-              this.applied[id] = seq;
-              this.expected[id] = seq + 1;
-            } else {
-              this.metrics.inputUnderflow++;
-              if (first !== undefined && first > seq) {
-                // A later tick proves there was a gap. Consume no input for this step.
-                this.expected[id] = first;
-              }
-            }
+          for (const [id, held] of this.held) {
+            if (now <= held.until && this.match.countdown <= 0) this.roomInputs.set(id, held.input);
+            else {this.held.delete(id); this.metrics.inputUnderflow++;}
           }
           for (const [id, queue] of this.remoteEdges) {
             const edge = queue.shift();
@@ -418,7 +376,7 @@ export class RoomSync {
         steps++;
       }
       if (steps) {
-        this.metrics.simulationMs += performance.now() - started;
+        this.metrics.simulationMs += (this.debug ? performance.now() : 0) - started;
         this.metrics.steps += steps;
       }
       if (now >= this.nextSnapshot || this.match.winner !== null) this.flush(now);
@@ -427,39 +385,31 @@ export class RoomSync {
         this.nextRequest = now + 500;
         this.sendControl(this.link.lobby!.host, { k: "sync", version: 2 });
       }
-      const edge = { ...input, slide: false };
-      if (inputEdges.some(key => edge[key])) {
-        this.reliable(this.link.lobby!.host, { k: "edge", id: ++this.id + this.inputOffset * 1000, value: edge });
-      }
-      if (!this.predicted || this.match.countdown > 0 || this.match.shop.phase !== "play") {
-        this.history.length = 0;
-        this.accumulator = 0;
-        clearEdges(this.input);
+      if (this.awaitingState || now - this.receivedAt > 250) {
+        this.predicted = undefined; this.accumulator = 0;
+        this.snapshotIssue ||= "网络不稳定，等待房主状态…";
         return;
       }
-      const slide = this.input.slide || input.slide;
-      this.input = { ...input, slide };
-      this.accumulator = Math.min(this.accumulator + elapsed, 6 * ROOM_STEP);
-      while (this.accumulator + 1e-8 >= ROOM_STEP) {
-        this.accumulator = Math.max(0, this.accumulator - ROOM_STEP);
-        const value = { ...this.input };
-        clearEdges(value);
-        value.slide = this.input.slide;
-        this.input.slide = false;
-        const tick = { seq: this.inputOffset * 1000 + ++this.clientTick, input: value };
-        this.history.push(tick);
-        if (this.history.length > MAX_HISTORY) this.history.shift();
-        this.predictAt += ROOM_STEP;
-        this.match.predictActor(this.predicted, ROOM_STEP, value, this.predictAt);
-        if (this.clientTick % 2 === 0 || value.slide) {
-          const packet = this.encode({ k: "input-ticks", ticks: this.history.slice(-8).map(({ seq, input: i }) =>
-            [seq, i.x, i.z, i.aim.x, i.aim.z, +i.fire | (i.autoFill ? 2 : 0) | (i.slide ? 4 : 0)]) });
-          const host = this.link.lobby!.host;
-          this.link.peerSend(host, packet);
-          if (value.slide) this.link.peerSend(host, packet, true);
-          this.metrics.inputSent++;
+      if (inputEdges.some(key => input[key]))
+        this.reliable(this.link.lobby!.host, {k: "edge", id: ++this.id + this.inputOffset * 1000, value: input});
+      const key = `${input.x},${input.z},${Math.round(input.aim.x * 20)},${Math.round(input.aim.z * 20)},${+input.fire},${+!!input.autoFill}`;
+      const controls = `${input.x},${input.z},${+input.fire},${+!!input.autoFill}`;
+      if (controls !== this.lastControls || key !== this.lastInputKey && now - this.aimSentAt >= 33 || now >= this.nextInput) {
+        this.lastControls = controls; this.aimSentAt = now;
+        this.lastInputKey = key; this.nextInput = now + 75;
+        const seq = this.inputOffset * 1000 + ++this.clientTick;
+        this.link.peerSend(this.link.lobby!.host, this.encode({k: "input-ticks", ticks: [[seq, input.x, input.z, input.aim.x, input.aim.z, +input.fire | (input.autoFill ? 2 : 0)]]}), true);
+        this.metrics.inputSent++;
+      }
+      if (this.prediction && this.predicted && this.match.countdown <= 0 && this.match.shop.phase === "play") {
+        this.accumulator = Math.min(this.accumulator + elapsed, 5 * ROOM_STEP);
+        while (this.accumulator >= ROOM_STEP) {
+          this.accumulator -= ROOM_STEP;
+          this.predictAt += ROOM_STEP;
+          this.match.predictActor(this.predicted, ROOM_STEP, input, this.predictAt);
         }
       }
+
     }
   }
 
@@ -472,6 +422,8 @@ export class RoomSync {
     const list = importantEvent(event) ? this.important : this.effects;
     if (list.length < 192) list.push(event);
   }
+
+  private mediumState() { return this.match.actors.map(a => mediumFields.map(key => a[key])); }
 
   private slowState() { return this.match.actors.map(actor => slowFields.map(key => actor[key])); }
 
@@ -494,7 +446,7 @@ export class RoomSync {
       })),
       slow: withStats ? this.slowState() : undefined,
       beams: m.beams, zones: m.zones, balloons: m.balloons, supply: m.supply, hoses: m.hoseReady,
-      applied: this.applied, warps: this.warps, effects: this.effects,
+      warps: this.warps, effects: this.effects,
       shop: m.shop.phase === "play" ? undefined : [m.shop.phase, m.shop.remaining],
     };
   }
@@ -529,12 +481,15 @@ export class RoomSync {
     if (peers.length || this.match.winner !== null) {
       const regularPrivate = now >= this.nextPrivate;
       if (regularPrivate) this.nextPrivate = now + 1000;
-      const started = performance.now();
+      const started = (this.debug ? performance.now() : 0);
       const value = this.lastFrame = this.snapshot(regularPrivate || this.slowDirty || this.match.winner !== null);
+      if (now >= this.nextMedium || value.slow || this.match.winner !== null) {
+        value.medium = this.mediumState(); this.nextMedium = now + 250;
+      }
       this.slowDirty = false;
       const packet = this.encode({ k: "state", value: { ...value, slow: undefined } });
       const keyframe = value.slow && this.encode({ k: "slow", seq: value.seq, values: value.slow });
-      this.metrics.encodeMs += performance.now() - started;
+      this.metrics.encodeMs += (this.debug ? performance.now() : 0) - started;
       this.metrics.encoded++;
       this.metrics.snapshotBytes += packet.length;
       this.metrics.maxSnapshotBytes = Math.max(this.metrics.maxSnapshotBytes, packet.length);
@@ -545,7 +500,7 @@ export class RoomSync {
       for (const p of peers) {
         if (keyframe) this.link.peerSend(p.id, keyframe, true);
         if (stageChanged && value.clock[5] === null)
-          this.sendControl(p.id, { k: "state", value: { ...value, slow: this.slowState(), effects: [] } });
+          this.sendControl(p.id, { k: "state", value: { ...value, slow: this.slowState(), medium: this.mediumState(), effects: [] } });
         if (this.important.length) this.reliable(p.id, { k: "events", id: ++this.id, values: this.important });
         this.sendPersonal(p.id, regularPrivate);
         if (value.clock[5] !== null) this.sendFinal(p.id, value);
@@ -585,7 +540,7 @@ export class RoomSync {
 
   private receiveSnapshot(value: Snapshot, now: number) {
     if (value.slow) this.receiveSlow(value.seq, value.slow);
-    const started = performance.now();
+    const started = (this.debug ? performance.now() : 0);
     const frame = {
       tick: value.tick,
       warps: value.warps,
@@ -610,10 +565,14 @@ export class RoomSync {
     }
 
     const m = this.match;
+    if (value.medium) for (let i = 0; i < m.actors.length; i++) {
+      const actor = m.actors[i] as unknown as Record<string, unknown>;
+      for (let j = 0; j < mediumFields.length; j++) actor[mediumFields[j]] = value.medium[i][j];
+    }
     const shotBlend = this.blend(now);
     const arrivalInterval = now - this.receivedAt;
     if (Number.isFinite(arrivalInterval)) {
-      const wanted = Math.min(170, 92 + Math.max(0, arrivalInterval - 42) * 1.25);
+      const wanted = Math.min(100, 50 + Math.max(0, arrivalInterval - 44) * .5);
       this.interpolation += (wanted - this.interpolation) * (wanted > this.interpolation ? .22 : .035);
     }
     const offset = now - frame.tick * TICK_MS;
@@ -660,34 +619,19 @@ export class RoomSync {
     m.balloons = value.balloons;
     m.hoseReady = value.hoses;
     m.supply = value.supply;
-    const p = m.player;
-    const ack = value.applied[p.id] ?? -1;
-    while (this.history.length && this.history[0].seq <= ack) this.history.shift();
-    const prior = this.predicted;
-    const next = this.predicted = {
-      ...p, previous: { ...p.previous }, clips: [...p.clips], skill: { ...p.skill },
-      clockwork: p.clockwork && { ...p.clockwork, node: p.clockwork.node && { ...p.clockwork.node, clips: [...p.clockwork.node.clips] } },
-      gearLevels: { ...p.gearLevels }, skillLevels: Object.fromEntries(Object.entries(p.skillLevels).map(([id, levels]) => [id, { ...levels }])) as Actor["skillLevels"], weaponLevels: { ...p.weaponLevels },
-    };
-    this.predictAt = m.time;
-    const suspended = !!p.out || m.countdown > 0 || m.shop.phase !== "play";
-    if (localWarp || suspended) this.history.length = 0;
-    for (const entry of this.history) {
-      this.predictAt += ROOM_STEP;
-      m.predictActor(next, ROOM_STEP, entry.input, this.predictAt);
+    if (this.prediction) {
+      const p = m.player, prior = this.predicted;
+      const dx = prior ? prior.x + this.correction.x - p.x : 0;
+      const dz = prior ? prior.z + this.correction.z - p.z : 0;
+      this.predicted = {...p, previous: {...p.previous}, clips: [...p.clips], skill: {...p.skill}};
+      this.predictAt = m.time;
+      const error = Math.hypot(dx, dz);
+      this.metrics.error = error;
+      this.metrics.maxError = Math.max(this.metrics.maxError, error);
+      if (localWarp || p.out || error > 8) {this.correction.x = this.correction.z = 0; this.metrics.resets++;}
+      else {this.correction.x = dx; this.correction.z = dz;}
     }
-    const dx = prior ? prior.x - next.x : 0, dz = prior ? prior.z - next.z : 0;
-    const error = Math.hypot(dx, dz);
-    this.metrics.error = error;
-    this.metrics.maxError = Math.max(error, this.metrics.maxError);
-    if (!prior || localWarp || error > 8) {
-      this.correction.x = this.correction.z = 0;
-      if (prior) this.metrics.resets++;
-    } else {
-      this.correction.x += dx;
-      this.correction.z += dz;
-    }
-    this.metrics.applyMs += performance.now() - started;
+    this.metrics.applyMs += (this.debug ? performance.now() : 0) - started;
     this.lastSnapshot = value.seq;
     this.hostWaiting = !!value.waiting;
     this.awaitingState = false;
@@ -696,6 +640,7 @@ export class RoomSync {
   }
 
   recordFrame(elapsed: number) {
+    if (!this.debug) return;
     this.metrics.frames++;
     if (elapsed > .05) this.metrics.longFrames++;
   }
@@ -734,9 +679,9 @@ export class RoomSync {
       const angle = right.angle - left.angle;
       visual.angle = left.angle + Math.atan2(Math.sin(angle), Math.cos(angle)) * mix;
     }
-    if (this.predicted) {
+    if (this.predicted && now - this.receivedAt <= 250) {
       const p = this.predicted, visual = this.visual[p.id];
-      const partial = this.history.length ? Math.min(ROOM_STEP, (now - this.updatedAt) / 1000 + this.accumulator) : 0;
+      const partial = now - this.receivedAt <= 250 ? Math.min(ROOM_STEP, Math.max(0, (now - this.updatedAt) / 1000 + this.accumulator)) : 0;
       visual.x = p.x + this.correction.x + p.vx * Math.max(0, partial);
       visual.z = p.z + this.correction.z + p.vz * Math.max(0, partial);
       visual.vx = p.vx;
@@ -752,6 +697,8 @@ export class RoomSync {
 
   close() {
     this.link.onPacket = undefined;
-    this.pending.clear();
+    this.held.clear(); this.remoteEdges.clear(); this.timeline.length = 0;
+    this.shotCache.clear(); this.seen.clear(); this.seenGaps.clear(); this.activeShots.clear(); this.initialized.clear();
+    this.privateLast.clear(); this.visual.length = 0; this.important.length = this.effects.length = 0; this.predicted = undefined;
   }
 }

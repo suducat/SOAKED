@@ -24,8 +24,6 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build -- --base=/SOAKED/
-        env:
-          VITE_DUEL_URL: https://soaked-duel.shadow-king.workers.dev
       - name: Preserve the existing Rush preview
         run: |
           git fetch --depth=1 origin gh-pages

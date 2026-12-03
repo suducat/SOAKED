@@ -1,4 +1,4 @@
-import { parseRoomCode } from "../src/duel-protocol.ts";
+import { parseRoomCode } from "../src/network-validation.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CREW, ECONOMY, RULES as R, TANKS, WEAPONS } from "../src/config.ts";

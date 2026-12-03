@@ -22,37 +22,21 @@ npm run preview   # 在本地体验生产构建
 npm run build:offline && python tools/offline_game.py .offline-dist SOAKED.html
 ```
 
-## 好友联机部署
+## 好友联机
 
-1. 登录 Cloudflare，在仓库根目录运行 `npx wrangler@4 login` 和 `npx wrangler@4 deploy`。仓库的 `wrangler.jsonc` 会部署 Worker 并通过 v2 迁移创建好友房间的 SQLite Durable Object。原有 v1 单挑接口继续服务旧客户端。个人使用可从 Cloudflare Free 计划开始。
-2. 将部署输出中的 HTTPS 地址写入 `.env.production.local`，例如 `VITE_DUEL_URL=https://soaked-duel.<你的子域>.workers.dev`。若通过 CI 构建，请在构建环境设置同名变量。
-3. 运行 `npm run build -- --base=/SOAKED/`，将 `dist/` 发布到原有 GitHub Pages。若 Pages 使用根域名，请用 `npm run build`。未配置联机地址时仍可玩 4V4 和训练场。
+运行 `npm install`、`npm run build -- --base=/SOAKED/`，将 dist 发布到原有 GitHub Pages。无需 Worker 或联机环境变量。
 
-朋友从同一网页进入「好友联机」，输入昵称和六位房间码。TEAM BATTLE 最多八名真人，每队四个席位，空位由 AI 补足。DUEL 为双人 120 秒单挑，击出次数相同则平局。房主选择难度和模式，等成员就绪后开赛。
+在正常游戏的好友大厅建房，复制六位码加入。房主负责模拟，最多七名访客通过 PeerJS 1.5.5 的可靠有序 DataChannel 连接房主。支持好友单挑、八人水箱大战、自由分队及 AI 补位。房主必须保持标签页运行。访客断线由 AI 接管；本版不支持比赛中无缝重入，需返回大厅重新建房。
 
-房主模拟比赛，访客逐一协商 WebRTC。直连不可用时，该成员通过 Cloudflare WebSocket 中继。普通成员掉线后由 AI 接管，90 秒内可用同一标签页的重连凭证恢复。房主离线会结束房间。需要临时限制新房间人数时，可以在 Worker 配置中设置 `ROOM_PLAYER_LIMIT`（2～8），客户端会显示实际开放人数。
+PeerJS 随构建打包，使用该版本默认的 `0.peerjs.com:443` HTTPS/WSS 信令、Google STUN、PeerJS 欧洲及美国公共 TURN。公共服务可用性和学校网络可达性需真实设备确认；没有加入私人 TURN 密钥。信令断开时保留健康 DataChannel，并尝试恢复房间发现。
 
-本地联机可在两个终端分别运行下面两条命令，再用两个独立浏览器会话打开 Vite 地址。开发版地址加上 `?relay` 可以验证中继，`?profile` 会在控制台开放 `soakedProfile()` 读取网络和渲染统计。
+默认是纯权威插值，约 23Hz 快照，50～100ms 插值延迟，最多 100ms 外推。地址加 `?netprediction=1` 可比较轻量移动预测：不重演输入，每帧只推进本地移动，超过 250ms 没有权威快照即停止。该模式仍需实际体验验证，默认关闭。
 
-```sh
-npx wrangler@4 dev --local --port 8787
-VITE_DUEL_URL=ws://127.0.0.1:8787 npm run dev
-```
+输入变化发送，瞄准约 30Hz 限频、75ms 保活，房主持续输入租期 180ms；一次性操作使用事件 ID 去重。可靠通道以 raw 字符串发送一次编码的 JSON，不叠加应用层重传。弹夹、装备及武器展示状态约 4Hz，属性和统计约 1Hz，私有商店单独发送。实时快照入队前检查缓冲，拥堵时主动舍弃；关键消息超过队列上限时终止连接，避免静默丢失购买操作。
 
-### 联机同步诊断
+`?netdebug` 显示详细诊断。序号缺口不代表实际丢包；ICE 候选统计确认后才显示直连或 TURN。默认仅显示连接类型、Ping 和不稳定提示。
 
-游戏地址加上 `?netdebug` 可显示连接路径、RTT、输入与快照频率、队列、预测误差和帧时。录制对比时，房主和访客都打开面板。序号缺口会包含主动丢弃及迟到数据，不能作为真实网络丢包率。WebRTC 的实际候选路径取自浏览器 ICE 统计。浏览器未提供数据通道丢包率时，面板省略该指标。
-
-本版更新了比赛数据格式。更新后请大家刷新游戏再新建房间。现有 Worker 继续转发比赛封包。开赛前经 WebSocket 同步，房主等访客应用首帧后再开始倒计时。地址加上 `?relay&netdebug` 可强制使用 WebSocket 并显示线路统计，便于排查直连不稳。当前仍以 STUN 直连和 WebSocket 中继为主。如果将来接入 Cloudflare TURN，由服务端为已加入的成员申请短期凭证，长期密钥保留在 Worker 密钥配置里。
-
-## 局域网联机
-
-1. 房主下载并解压完整仓库。首次需要安装 Node.js 22.12 或更新的 LTS 版本，启动脚本会安装依赖。之后开局无需访问互联网。
-2. Mac 双击 `启动局域网.command`，Windows 双击 `启动局域网.cmd`。若从终端启动，在仓库目录运行 `npm run lan`。
-3. 房主打开终端列出的本机地址，复制「发给好友」的局域网地址。好友连同一 Wi-Fi 后用浏览器打开该地址，无需安装软件。
-4. 房主在「好友联机」建房，再把六位房间码告诉好友。游玩时保持启动窗口打开。关闭窗口会结束本地服务。
-
-局域网房间通过同源 WebSocket 连接，比赛期间无需 Cloudflare 账号、VPN 或外部信令。房间数据在本地运行时内存中。如果好友打不开地址，确认两台设备在允许互通的同一网络；系统提示时允许 Node.js 使用专用网络。多个网络接口产生多个地址时，选择与好友网络相同的地址。
+本轮未进行真实 Mac/iPad 双设备测试。请验证不开 VPN 能否建房加入、比赛 DataChannel、访客连续移动、完整比赛和多人负载。
 
 ## 操作
 

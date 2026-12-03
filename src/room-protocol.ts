@@ -27,7 +27,6 @@ export type RoomSetup = {
   difficulty: Difficulty;
   players: (RoomActor & { member: string })[];
 };
-export type Signal = { description: RTCSessionDescriptionInit } | { candidate: RTCIceCandidateInit };
 export type RoomMessage =
   | { type: "welcome"; code: string; id: string; token: string }
   | { type: "lobby"; lobby: Lobby }
@@ -35,12 +34,10 @@ export type RoomMessage =
   | { type: "start"; game: string }
   | { type: "ended"; reason: string }
   | { type: "pong"; sent: number }
-  | { type: "signal"; from: string; signal: Signal }
-  | { type: "relay"; from: string; packet: string };
+  ;
 
 export const MAX_ROOM_MESSAGE = 240_000;
 export const ROOM_CAPACITY = 8;
-export const RECONNECT_MS = 90_000;
 export const ROOM_STEP = 1 / 60;
 export const inputEdges = ["press", "release", "slide", "reload", "interact", "skill", "gadget"] as const;
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });

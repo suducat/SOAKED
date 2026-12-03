@@ -157,11 +157,11 @@ test("实时快照、独立购买和结算在丢包、重复送达及客机重�
   assert.equal(guestsEvents.filter(kind => kind === "finish").length, 1);
 });
 
-test("固定 Tick 在各帧率、延迟和乱序下维持连续预测及远端插值", async t => {
+test("固定 Tick 在各帧率、20～800ms 延迟和乱序下维持权威插值", async t => {
   const { RoomSync } = await import("../src/room-sync.ts");
   const players = [{ ...player(0, 0), member: "host" }, { ...player(5, 1), member: "guest" }];
   let maxBacktrackAcrossCases = 0, maxStepAcrossCases = 0, maxPredictionError = 0;
-  for (const fps of [30, 60, 120, 144]) for (const rtt of [20, 60, 120, 200]) for (const loss of [.01, .05, .10]) {
+  for (const fps of [30, 60, 120, 144]) for (const rtt of [20, 60, 120, 200, 400, 800]) for (const loss of [.01, .05, .10]) {
     let now = 10, rng = (fps + rtt) >>> 0;
     const random = () => ((rng = (1664525 * rng + 1013904223) >>> 0) / 2 ** 32);
     const setup = { game: "motion", mode: "team", difficulty: "competitive", players } as const;
@@ -223,16 +223,16 @@ test("固定 Tick 在各帧率、延迟和乱序下维持连续预测及远端�
         }
       }
     }
-    assert.ok(changed && applied > 20, `${fps} FPS / ${rtt} ms 无即时预测`);
+    assert.ok(changed && applied > 20, `${fps} FPS / ${rtt} ms 无快照插值`);
     assert.ok(maxBacktrack < .5, `${fps} FPS / ${rtt} ms 回弹 ${maxBacktrack}`);
     assert.ok(maxDisplayStep < 2.0, `${fps} FPS / ${rtt} ms 单帧跳动 ${maxDisplayStep}`);
-    assert.equal(g.metrics.resets, 1, `${fps} FPS / ${rtt} ms 仅疾浪闪烁触发强制位置修正`);
+    assert.equal(g.metrics.resets, 0, "纯插值不运行本地预测校正");
     assert.ok(g.metrics.underruns > 0, "断流应计数");
     maxBacktrackAcrossCases = Math.max(maxBacktrackAcrossCases, maxBacktrack);
     maxStepAcrossCases = Math.max(maxStepAcrossCases, maxDisplayStep);
     maxPredictionError = Math.max(maxPredictionError, g.metrics.maxError);
   }
-  t.diagnostic(`48 种组合，最大回弹 ${maxBacktrackAcrossCases.toFixed(3)}，最大单帧位移 ${maxStepAcrossCases.toFixed(3)}，含闪烁的最大预测误差 ${maxPredictionError.toFixed(3)}`);
+  t.diagnostic(`72 种组合，最大回弹 ${maxBacktrackAcrossCases.toFixed(3)}，最大单帧位移 ${maxStepAcrossCases.toFixed(3)}，含闪烁的最大预测误差 ${maxPredictionError.toFixed(3)}`);
 });
 
 test("3、4、6 名真人同步经历三轮、两次购买和最终结算", async () => {
@@ -329,4 +329,40 @@ test("访客收到旧快照或确认丢失时房主保持等待，控制通道�
   assert.equal(guest.match.countdown, 0);
   assert.ok(host.match.time > 0 && guest.match.time > 0);
   assert.equal(guest.joining, false);
+});
+
+test("持续输入租期、释放、迟到包与断流冻结（纯插值和轻预测）", async () => {
+  const {RoomSync} = await import("../src/room-sync.ts");
+  const players = [{...player(0, 0), member: "host"}, {...player(5, 1), member: "guest"}];
+  const setup = {game: "lease", mode: "team", difficulty: "competitive", players} as const;
+  const members = players.map(p => ({id: p.member, connected: true}));
+  for (const prediction of [false, true]) {
+    Object.defineProperty(globalThis, "location", {value: {search: prediction ? "?netprediction=1" : ""}, configurable: true});
+    let now = 10, deliver = true;
+    const links = new Map<string, import("../src/room-link.ts").RoomLink>();
+    const connect = (id: string) => {
+      const send = (to: string, raw: string) => {if (deliver) links.get(to)?.onPacket?.(id, raw);};
+      const link = {id, host: id === "host", lobby: {host: "host", members}, send() {}, peerSend: send,
+        broadcast: (raw: string) => send("guest", raw)} as unknown as import("../src/room-link.ts").RoomLink;
+      links.set(id, link); return link;
+    };
+    const h = new RoomSync(connect("host"), setup, Match.createRoom(players, 0, "competitive", false), () => {}, () => {}, () => now);
+    const g = new RoomSync(connect("guest"), setup, Match.createRoom(players, 5, "competitive", false), () => {}, () => {}, () => now);
+    h.match.countdown = 0; h.start(now); g.start(now);
+    const step = (n: number, x: number) => {for (let i = 0; i < n; i++) {now += 1000 / 60; g.advance(now, {...neutral, x}); h.advance(now, neutral);}};
+    step(15, 1);
+    const start = h.match.actors[5].x;
+    step(6, 1); assert.ok(h.match.actors[5].x > start, "输入状态维持连续移动");
+    const movingSpeed = h.match.actors[5].vx;
+    step(2, 0); assert.ok(h.match.actors[5].vx < movingSpeed, "松键立即应用游戏原有减速");
+    step(6, 1); deliver = false;
+    step(80, 1);
+    assert.ok(Math.abs(h.match.actors[5].vx) < .01, "失联超过租期停止持续移动");
+    const frozen = g.renderPoses(now)![5].x;
+    step(60, 1);
+    assert.equal(g.renderPoses(now)![5].x, frozen, "断流后不能无限视觉移动");
+    assert.match(g.snapshotIssue, /网络不稳定/);
+    h.close(); g.close();
+  }
+  Reflect.deleteProperty(globalThis, "location");
 });
