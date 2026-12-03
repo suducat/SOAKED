@@ -398,7 +398,7 @@ export class RoomSync {
         this.lastControls = controls; this.aimSentAt = now;
         this.lastInputKey = key; this.nextInput = now + 75;
         const seq = this.inputOffset * 1000 + ++this.clientTick;
-        this.link.peerSend(this.link.lobby!.host, this.encode({k: "input-ticks", ticks: [[seq, input.x, input.z, input.aim.x, input.aim.z, +input.fire | (input.autoFill ? 2 : 0)]]}), true);
+        this.link.peerSend(this.link.lobby!.host, this.encode({k: "input-ticks", ticks: [[seq, input.x, input.z, input.aim.x, input.aim.z, +input.fire | (input.autoFill ? 2 : 0)]]}));
         this.metrics.inputSent++;
       }
       if (this.prediction && this.predicted && this.match.countdown <= 0 && this.match.shop.phase === "play") {

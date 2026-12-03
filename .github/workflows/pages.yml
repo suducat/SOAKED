@@ -23,7 +23,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      - run: npm run build -- --base=/SOAKED/
+      - run: npm run build -- --mode pages --base=/SOAKED/
+        env:
+          VITE_ROOM_URL: ${{ vars.VITE_ROOM_URL }}
       - name: Preserve the existing Rush preview
         run: |
           git fetch --depth=1 origin gh-pages

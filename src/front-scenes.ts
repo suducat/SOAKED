@@ -112,7 +112,7 @@ export function loadoutScene(member: CrewId, weapon: Weapon, training: boolean) 
 
 const artLimit = 4;
 type SelectionArt = { image: HTMLImageElement; ready: Promise<void> };
-let artworkQueue: Promise<unknown> = Promise.resolve();
+
 
 function rememberArtwork(id: CrewId, image: HTMLImageElement): SelectionArt {
   image.decoding = "async";
@@ -150,10 +150,8 @@ export function preloadSelectionArtwork(overlay: HTMLElement, id: CrewId) {
   const prepare = () => {
     if (!screen.isConnected || screen.dataset.requestedMember) return;
     const nearby = CREW_IDS[(CREW_IDS.indexOf(id) + 1) % CREW_IDS.length];
-    artworkQueue = artworkQueue.then(() => {
-      if (screen.isConnected && !screen.dataset.requestedMember)
-        return selectionImage(nearby).ready.catch(() => {});
-    });
+    void selectionImage(nearby).ready.catch(() => {});
+
   };
   if ("requestIdleCallback" in window) window.requestIdleCallback(prepare);
   else setTimeout(prepare, 200);
@@ -173,7 +171,7 @@ export function switchLoadoutMember(overlay: HTMLElement, id: CrewId) {
 
   const scene = screen.querySelector<HTMLElement>(".front-artwork")!;
   const current = () => screen.isConnected && screen.dataset.requestedMember === id;
-  artworkQueue = artworkQueue.then(async () => {
+  void (async () => {
     if (!current() || scene.firstElementChild?.getAttribute("data-scene") === id) return;
     const art = selectionImage(id);
     try { await art.ready; } catch { return; }
@@ -182,5 +180,5 @@ export function switchLoadoutMember(overlay: HTMLElement, id: CrewId) {
     scene.replaceChildren(art.image);
     if (document.body.dataset.dynamic === "true" && !matchMedia("(prefers-reduced-motion: reduce)").matches)
       art.image.animate([{ opacity: .8 }, { opacity: 1 }], { duration: 125, easing: "ease-out" });
-  });
+  })();
 }

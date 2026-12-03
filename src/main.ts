@@ -526,21 +526,24 @@ overlay.addEventListener("change", (event) => {
 
 function selectMember(training: boolean) {
   selectionTraining = training;
-  // Fetch the engine while the player is choosing, without opening WebGL.
-  void loadViewModule().catch(() => {});
   match = null;
-  if (!document.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) {
-    go("crew");
-    return;
-  }
-  document.startViewTransition(() => go("crew"));
+  go("crew");
 }
 
+let preloadTimer = 0;
 function preloadLoadout() {
+  clearTimeout(preloadTimer);
   const initial = selected;
-  void loadViewModule().then(({ preloadMatchArt }) => {
-    if (mode === "crew" && selected === initial) return preloadMatchArt([initial]);
-  }).catch(() => {});
+  const warm = () => {
+    if (mode !== "crew" || selected !== initial) return;
+    void loadViewModule().then(({ preloadMatchArt }) => {
+      if (mode === "crew" && selected === initial) return preloadMatchArt([initial]);
+    }).catch(() => {});
+  };
+  preloadTimer = window.setTimeout(() => {
+    if ("requestIdleCallback" in window) window.requestIdleCallback(warm, {timeout: 1500});
+    else warm();
+  }, 350);
 }
 function announce(text: string, seconds = 1.7) {
   notice = text;
@@ -1859,7 +1862,8 @@ const tick = (now: number) => {
     const renderDt = Math.min(0.1, (now - lastPaint) / 1000);
     if (!paused || match.time === 0)
       view.prepareCamera(paused ? 0 : renderDt, match, blend, poses?.[match.player.id]);
-    const aimPoint = touchMode ? touchAim(match.player) : view.pick(mx, my);
+    const aimOrigin = poses?.[match.player.id] ?? match.player;
+    const aimPoint = touchMode ? touchAim(aimOrigin) : view.pick(mx, my);
     if (!paused) {
       const cursor = touchMode ? view.aimScreen(aimPoint) : undefined;
       const position = `translate3d(${cursor?.x ?? mx}px,${cursor?.z ?? my}px,0)`;
@@ -1875,7 +1879,7 @@ const tick = (now: number) => {
     const preview =
       balloonAim && !paused
         ? touchMode
-          ? touchAim(match.player, 8)
+          ? touchAim(aimOrigin, 8)
           : view.pick(mx, my, true)
         : null;
     view.render(

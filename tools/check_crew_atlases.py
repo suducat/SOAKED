@@ -57,7 +57,7 @@ def audit(actual=None):
         origin_x, origin_y = info.get("cellOrigin", [0, 0])
         if atlas.size != (width * columns, height * rows) or max(atlas.size) > 4096:
             errors.append(f"{name}: invalid dimensions {atlas.size}")
-        small_width, small_height = (width + 1) // 2, (height + 1) // 2
+        small_width, small_height = (width + 2) // 3, (height + 2) // 3
         with Image.open(ART / f"{name}-startup.webp") as startup:
             if startup.size != (columns * small_width, rows * small_height):
                 errors.append(f"{name}: invalid startup atlas dimensions {startup.size}")

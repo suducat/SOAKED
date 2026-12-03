@@ -12,7 +12,7 @@ def main():
         info = json.loads(path.read_text())
         columns, rows = info["columns"], info["rows"]
         width, height = info["cellSize"]
-        small_width, small_height = (width + 1) // 2, (height + 1) // 2
+        small_width, small_height = (width + 2) // 3, (height + 2) // 3
         with Image.open(art / f"{crew}.webp") as original:
             source = original.convert("RGBA")
         if source.size != (columns * width, rows * height):

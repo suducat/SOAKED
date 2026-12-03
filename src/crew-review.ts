@@ -148,7 +148,7 @@ function disposeAtlas(texture: Texture) {
 }
 
 function configureAtlas(id: CrewId, info: AtlasInfo, texture: Texture, full: boolean) {
-  const size = (pixels: number) => full ? pixels : Math.ceil(pixels / 2);
+  const size = (pixels: number) => full ? pixels : Math.ceil(pixels / 3);
   const source = texture.image as ImageBitmap | HTMLImageElement;
   if (source.width !== info.columns * size(info.cellSize[0]) || source.height !== info.rows * size(info.cellSize[1])) {
     disposeAtlas(texture);

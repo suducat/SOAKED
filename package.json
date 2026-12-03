@@ -8,11 +8,14 @@
     "build": "tsc --noEmit && vite build",
     "build:offline": "tsc --noEmit && vite build --mode offline --outDir .offline-dist",
     "preview": "vite preview --host 0.0.0.0",
-    "test": "node --experimental-strip-types --test test/*.test.ts"
+    "test": "node --experimental-strip-types --test test/*.test.ts",
+    "start": "node --experimental-strip-types server/start.mjs"
   },
   "dependencies": {
     "peerjs": "1.5.5",
-    "three": "^0.183.0"
+    "sirv": "^3.0.2",
+    "three": "^0.183.0",
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "@types/three": "^0.183.0",
