@@ -66,7 +66,7 @@ export class RoomLink {
   }
   private attach(c: DataConnection, incoming: boolean) {
     this.connections.set(c.peer, c); this.lastSeen.set(c.peer, performance.now());
-    const timeout = window.setTimeout(() => {if (!c.open) {c.close(); if (!this.host) this.fail("连接超时，请重新加入房间。");}}, 15000);
+    const timeout = window.setTimeout(() => {if (!c.open) {c.close(); lost(); if (!this.host) this.fail("连接超时，请重新加入房间。");}}, 15000);
     c.on("open", () => clearTimeout(timeout));
     c.on("data", raw => {
       if (this.closed || this.connections.get(c.peer) !== c || typeof raw !== "string" || raw.length > MAX_ROOM_MESSAGE) return;
@@ -116,6 +116,7 @@ export class RoomLink {
     const readStats = now >= this.nextStats;
     if (readStats) this.nextStats = now + 5000;
     for (const [id, c] of this.connections) {
+      if (!c.open) continue;
       if (now - (this.lastSeen.get(id) ?? now) > 8000) {c.close(); continue;}
       this.write(id, {ping: now}, true);
       if (c.open && readStats) void c.peerConnection.getStats().then(stats => {
