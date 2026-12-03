@@ -25,8 +25,6 @@ export function roomScene(link: RoomLink | undefined, name: string, code: string
 
   const canConfigure = lobby.phase === "lobby";
   const startable = lobby.members.every(p => p.connected && p.ready) && (lobby.mode === "team" || lobby.members.length === 2);
-  const duelAvailable = lobby.members.length <= 2 &&
-    lobby.members.filter(p => p.team === 0).length <= 1 && lobby.members.filter(p => p.team === 1).length <= 1;
   const teams = ([0, 1] as Team[]).map(team => `<section class="room-team" data-team="${team}">
     <h2>${TEAMS[team].name} <small>${team === 0 ? "AQUA" : "CORAL"}</small></h2><ol>
     ${Array.from({ length: 4 }, (_, slot) => {
@@ -41,17 +39,22 @@ export function roomScene(link: RoomLink | undefined, name: string, code: string
         ${link.host && player.id !== me.id && canConfigure ? button("移除", "room-kick", `data-id="${player.id}"`, "plain") : ""}
       </li>`;
     }).join("")}</ol></section>`).join("");
-  const mode = lobby.mode === "team" ? "TEAM BATTLE" : "DUEL";
+  const mode = lobby.mode === "team" ? "团队战" : "双人单挑";
   return `<section class="dialog friend-room">${heading}
     <header class="room-meta"><strong>${link.code}</strong>${button("复制", "duel-copy", "", "plain")}
       <b>${mode} · ${lobby.members.filter(p => p.connected).length}/${lobby.capacity}</b></header>
+    <fieldset class="room-profile" ${link.host && canConfigure ? "" : "disabled"}>
+      <label>房间模式 <select id="room-mode">
+        <option value="team" ${lobby.mode === "team" ? "selected" : ""}>团队战 · AI 补位</option>
+        <option value="duel" ${lobby.mode === "duel" ? "selected" : ""} ${lobby.members.length > 2 ? "disabled" : ""}>双人单挑 · 无 AI</option>
+      </select></label>
+    </fieldset>
     <div class="room-teams">${teams}</div>
     <fieldset class="room-profile" ${canConfigure ? "" : "disabled"}>
       ${nickname}
       <label>角色 <select id="duel-crew">${options(CREW_IDS.map(id => [id, CREW[id].name]), me.loadout.crew)}</select></label>
       ${lobby.mode === "duel" ? `<label>水具 <select id="duel-weapon">${options(Object.entries(WEAPONS).map(([id, w]) => [id, w.name]), me.loadout.weapon)}</select></label>` : ""}
-      ${link.host ? `<label>模式 <select id="room-mode"><option value="team" ${lobby.mode === "team" ? "selected" : ""}>TEAM BATTLE</option><option value="duel" ${lobby.mode === "duel" ? "selected" : ""} ${duelAvailable ? "" : "disabled"}>DUEL</option></select></label>
-      <label>AI 难度 <select id="room-difficulty">${options(Object.entries(DIFFICULTY).map(([id, d]) => [id, d.name]), lobby.difficulty)}</select></label>` : ""}
+      ${link.host && lobby.mode === "team" ? `<label>AI 难度 <select id="room-difficulty">${options(Object.entries(DIFFICULTY).map(([id, d]) => [id, d.name]), lobby.difficulty)}</select></label>` : ""}
     </fieldset>
     <footer class="room-actions">
       ${button(me.ready ? "取消准备" : "准备", "duel-ready", canConfigure ? "" : "disabled", "secondary")}

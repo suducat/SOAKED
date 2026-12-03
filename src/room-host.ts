@@ -58,10 +58,12 @@ export class HostRoom {
       else if (host && data.type === "settings") {
         if (typeof data.difficulty === "string" && Object.hasOwn(DIFFICULTY, data.difficulty)) room.difficulty = data.difficulty as Lobby["difficulty"];
         if (data.mode === "team") room.mode = "team";
-        if (data.mode === "duel" && room.members.length <= 2 && room.members.filter(p => p.team === 0).length <= 1 &&
-          room.members.filter(p => p.team === 1).length <= 1) {
+        if (data.mode === "duel" && room.members.length <= 2) {
           room.mode = "duel";
-          for (const p of room.members) p.slot = 0;
+          for (const p of room.members) {
+            if (p !== member && p.team === member.team) p.team = member.team === 0 ? 1 : 0;
+            p.slot = 0;
+          }
         }
         for (const p of room.members) p.ready = false;
       } else if (host && data.type === "kick" && typeof data.id === "string" && data.id !== member.id) {

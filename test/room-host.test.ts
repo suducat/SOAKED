@@ -38,7 +38,13 @@ test("自由分队保留三人同队及非对称队伍，单挑不丢失", () =>
   assert.equal(lobby.members.filter(p => p.team === 0).length, 3);
   room.command("2", {type: "profile", team: 1, slot: 0});
   assert.deepEqual(lobby.members.map(p => p.team), [0, 0, 1]);
-  room.disconnect("1");
+  room.disconnect("2");
+  assert.deepEqual(lobby.members.map(p => p.team), [0, 0]);
   room.command("0", {type: "settings", mode: "duel"});
   assert.equal(lobby.mode, "duel"); assert.equal(lobby.capacity, 2);
+  assert.deepEqual(lobby.members.map(p => [p.team, p.slot]), [[0, 0], [1, 0]]);
+  room.command("0", {type: "ready", ready: true});
+  room.command("1", {type: "ready", ready: true});
+  room.command("0", {type: "start"});
+  assert.equal(lobby.phase, "loading");
 });
