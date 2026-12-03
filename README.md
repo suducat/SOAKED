@@ -26,17 +26,19 @@ npm run build:offline && python tools/offline_game.py .offline-dist SOAKED.html
 
 自带的小服务同时提供游戏网页和 WebSocket 中转。所有设备各自向同一个地址发起连接，房主浏览器负责模拟比赛。支持六位房间码、单挑、自由分队和 AI 补位。房主需要保持游戏标签页在前台，退出会结束房间。访客中途断开由 AI 接管，下一局可重新加入。
 
-**身边几个人玩**：在允许设备互访的个人热点上连接电脑和平板。在电脑的项目目录运行：
+**校园网联机**。所有人留在各自当前的网络。组织者只需部署一次游戏，之后同学直接用浏览器打开分享的网址。
+
+1. 用 Render 账户打开[部署校园联机版](https://render.com/deploy?repo=https://github.com/suducat/SOAKED/tree/codex/friends-relay-loading)。模板创建一个新加坡区的 Free Web Service，同时托管网页和房间。
+2. 确认部署后，等服务状态变成 Live，把服务的 HTTPS 网址分享给同学。免费实例连续 15 分钟没有流量会休眠，下次访问唤醒约需一分钟。
+3. 大家在校园网上打开同一网址。一人进入「好友联机」创建房间，其他人输入六位码，全员准备后由房主开始。大厅会显示到中转的 Ping，可在开局前检查实际线路。
+
+**已有公网 Node.js 主机**。在同学能直达的主机上运行以下命令，将 HTTPS 网页请求和同域名的 `/room` WebSocket Upgrade 一起转发到服务端口（默认 3000，可用 `PORT` 修改）。中转在内存维护房间，重启会结束比赛。
 
 ```sh
-npm ci
+npm ci --include=dev
 npm run build
 npm start
 ```
-
-所有人打开 `http://电脑在热点上的IP:3000/`。如果防火墙询问，仅允许私人网络访问。进入「好友联机」，一人建房，其他人输入六位码，全员准备后房主开始。开发模式 `npm run dev` 也支持同样的流程，使用 Vite 显示的 Network 地址。
-
-**使用设备隔离的校园网或不同网络**：把项目放到一台所有同学都能直接访问、支持 Node.js 的主机上，运行同样三条命令。可以用环境变量 `PORT` 指定端口。将同一 HTTPS 域名的网页请求和 `/room` 的 WebSocket Upgrade 都反向代理到这个端口，再分享该域名。线路是否流畅取决于每台设备到主机的实际网络。中转只在内存维护房间，重启会结束现有比赛。
 
 **沿用 GitHub Pages**：在仓库 Actions variables 设置 `VITE_ROOM_URL=wss://你的中转域名/room`，然后重新运行 Pages 工作流。只使用 Pages 时网页素材仍从 GitHub 下载。未配置变量的 Pages 构建保留旧版 PeerJS；中转房间和 PeerJS 房间码不互通。
 
