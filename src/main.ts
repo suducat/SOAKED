@@ -456,6 +456,11 @@ function receiveDuel(data: RoomMessage, link: RoomLink) {
     sync.start(performance.now());
     duelTimer = window.setInterval(() => {
       const input = mode === "play" && !document.hidden ? sample() : { ...neutral, aim };
+      if (!sync.host && !sync.joining && mode === "play" && !match?.player.out &&
+          (match?.player.weapon === "charge" ? input.release : input.press)) {
+        sound.trigger();
+        view?.trigger();
+      }
       sync.advance(performance.now(), input);
     }, 1000 / 60);
     if (match.duel) announce("单挑开始！", 1);
@@ -1722,6 +1727,9 @@ let last = performance.now(),
   hudAt = 0,
   reticleAt = 0,
   lastPaint = 0;
+const profileEnabled = new URLSearchParams(location.search).has("profile");
+const frameTimes = new Float32Array(600);
+let frameCount = 0, longFrames = 0;
 let framePending = false;
 function scheduleFrame() {
   if (framePending || !match || !view) return;
@@ -1739,6 +1747,10 @@ const tick = (now: number) => {
     requestAnimationFrame(tick);
   }
   const realElapsed = (now - last) / 1000;
+  if (profileEnabled && mode === "play" && !document.hidden && realElapsed > 0) {
+    frameTimes[frameCount++ % frameTimes.length] = realElapsed * 1000;
+    if (realElapsed > 0.05) longFrames++;
+  }
   const elapsed = Math.min(0.5, realElapsed);
   last = now;
   if (mode === "countdown" && match) {
@@ -1902,12 +1914,18 @@ const tick = (now: number) => {
     lastPaint = now;
   }
 };
-if (import.meta.env.DEV && new URLSearchParams(location.search).has("profile")) {
-  Object.defineProperty(window, "soakedProfile", { value: () => ({
-    renderer: view ? { ...view.renderer.info.render, ...view.renderer.info.memory, programs: view.renderer.info.programs?.length } : undefined,
-    simulation: duelSync?.metrics, network: duelLink?.bytes,
-    actors: match?.actors.length, shots: match?.shots.length, zones: match?.zones.length,
-  }) });
+if (profileEnabled) {
+  Object.defineProperty(window, "soakedProfile", { value: () => {
+    const frames = frameTimes.slice(0, Math.min(frameCount, frameTimes.length)).sort();
+    return {
+      frames: { total: frameCount, over50ms: longFrames, p95ms: frames[Math.ceil(frames.length * .95) - 1] },
+      loading: performance.getEntriesByName("SOAKED loading").slice(-5),
+      navigationMs: performance.getEntriesByType("navigation")[0]?.toJSON(),
+      renderer: view ? { ...view.renderer.info.render, ...view.renderer.info.memory, programs: view.renderer.info.programs?.length } : undefined,
+      simulation: duelSync?.metrics, network: duelLink?.bytes,
+      actors: match?.actors.length, shots: match?.shots.length, zones: match?.zones.length,
+    };
+  } });
 }
 let animationInspector: ReturnType<typeof import("./animation-inspector.ts")["inspectAnimation"]> | undefined;
 if (import.meta.env.DEV && new URLSearchParams(location.search).has("animation")) {

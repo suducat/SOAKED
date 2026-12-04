@@ -147,6 +147,9 @@ export class Sound {
     this.drop(action === "select" ? 530 : 790, 1030, 0.063, 0.08);
     if (action === "select") this.drop(710, 1170, 0.09, 0.074, 0.045);
   }
+  trigger() {
+    this.drop(490, 260, 0.035, 0.10);
+  }
   charge(amount: number) {
     const ctx = this.ctx;
     if (!ctx || !this.bus || !this.samples.wash) return;

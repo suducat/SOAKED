@@ -746,6 +746,9 @@ export class View {
       ? { x: this.point.x, z: this.point.z }
       : { x: 0, z: 0 };
   }
+  trigger() {
+    this.recoilCamera = Math.max(this.recoilCamera, 0.11);
+  }
   event(e: Event, match: Match) {
     const a = e.owner === undefined ? undefined : this.avatars[e.owner];
     if (e.owner === match.player.id) {
