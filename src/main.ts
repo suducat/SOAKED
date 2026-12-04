@@ -185,6 +185,7 @@ let effectUntil = 0, highlightUntil = 0, highlightPriority = 0;
 let effectAnimation: Animation | undefined, highlightAnimation: Animation | undefined;
 let settings = {
   volume: 55,
+  music: 28,
   shake: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 65,
   blur: !matchMedia("(prefers-reduced-motion: reduce)").matches,
   flash: 65,
@@ -201,6 +202,7 @@ try {
   /* defaults */
 }
 const syncSettings = () => {
+  sound.musicVolume = settings.music / 100;
   sound.volume = settings.volume / 100;
   document.body.dataset.dynamic = String(settings.dynamic);
   document.body.dataset.quality = settings.quality;
@@ -217,6 +219,11 @@ const syncSettings = () => {
   scheduleFrame();
 };
 syncSettings();
+window.setInterval(() => {
+  const lobby = mode === "menu" || mode === "duel" || mode === "difficulty" || mode === "crew" || mode === "settings";
+  const final = mode === "play" && match && !match.training && match.remaining <= 30;
+  sound.music(document.hidden ? "" : lobby ? "lobby" : final ? "final" : "");
+}, 100);
 const timeText = (sec: number) => {
   const s = Math.ceil(sec);
   return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
@@ -433,7 +440,9 @@ function receiveDuel(data: RoomMessage, link: RoomLink) {
     if (data.lobby.phase === "lobby" && duelSync &&
         (returningToRoom || !match || match.winner === null)) {
       if (mode === "loading") duelNotice = "加载未完成，已返回房间。";
+      const readyForRematch = returningToRoom;
       returnToRoom();
+      if (readyForRematch) link.send({type: "ready", ready: true});
     } else if (mode === "duel") paintDuel();
   } else if (data.type === "pong") {
     write(mode === "duel" ? "duel-status" : "duel-hud-status", duelStatus());
@@ -591,7 +600,8 @@ function paintOverlay() {
   }
   if (mode === "settings") {
     overlay.innerHTML = `<section class="dialog"><div class="dialog-top"><h1>设置</h1>${btn("返回", "back", "plain")}</div>
-      <label>音量 <output>${settings.volume}%</output><input type="range" min="0" max="100" value="${settings.volume}" data-setting="volume"></label>
+      <label>音乐 <output>${settings.music}%</output><input type="range" min="0" max="100" value="${settings.music}" data-setting="music"></label>
+      <label>总音量 <output>${settings.volume}%</output><input type="range" min="0" max="100" value="${settings.volume}" data-setting="volume"></label>
       <label>镜头震动 <output>${settings.shake}%</output><input type="range" min="0" max="100" value="${settings.shake}" data-setting="shake"></label>
       <label>闪光反馈 <output>${settings.flash}%</output><input type="range" min="0" max="100" value="${settings.flash}" data-setting="flash"></label>
       <label>动态水花 <output>${settings.effects}%</output><input type="range" min="0" max="100" value="${settings.effects}" data-setting="effects"></label>
@@ -618,7 +628,7 @@ function paintOverlay() {
     overlay.innerHTML = `<section class="dialog result duel-result"><h1>${result}</h1>
       <p>使对手湿透出局次数</p>
       <p>你 ${match.scores[local]} · 好友 ${match.scores[1 - local]}</p>
-      <div class="result-actions">${btn("返回房间", "duel-rematch", "primary")}${btn("主菜单", "menu", "secondary")}</div></section>`;
+      <div class="result-actions">${btn("再来一局", "duel-rematch", "primary")}${btn("主菜单", "menu", "secondary")}</div></section>`;
     return;
   }
   if (mode === "station") overlay.innerHTML = weaponStationScene(match);
@@ -717,9 +727,13 @@ function readyShop() {
   write("deck-note", "即将返回比赛");
 }
 function setupHUD() {
-  hud.innerHTML = `<span class="hud-brand" aria-hidden="true">SOAKED<i>!</i></span><header class="scoreboard"><div class="team aqua"><div><b><i aria-hidden="true">≋</i> 碧浪</b><strong id="score0"></strong></div><div class="meter"><i id="fill0"></i></div></div>
+  const side = (team: 0 | 1) => match?.duel
+    ? escapeText(match.nickname(team) ?? (match.player.team === team ? "你" : "对手"))
+    : TEAMS[team].name;
+  hud.dataset.duel = String(!!match?.duel);
+  hud.innerHTML = `<span class="hud-brand" aria-hidden="true">SOAKED<i>!</i></span><header class="scoreboard"><div class="team aqua"><div><b><i aria-hidden="true">≋</i> ${side(0)}</b><strong id="score0"></strong></div><div class="meter"><i id="fill0"></i></div></div>
   <div class="timer"><strong id="clock"></strong><span id="match-type">水箱大战</span><small id="duel-hud-status"></small></div>
-  <div class="team coral"><div><b>珊瑚 <i aria-hidden="true">✦</i></b><strong id="score1"></strong></div><div class="meter"><i id="fill1"></i></div></div>
+  <div class="team coral"><div><b>${side(1)} <i aria-hidden="true">✦</i></b><strong id="score1"></strong></div><div class="meter"><i id="fill1"></i></div></div>
     <div class="match-feedback">
       <div id="match-highlight" class="highlight-sticker" role="status" hidden><b id="highlight-title"></b><small id="highlight-reward"></small></div>
       <div id="comic-hit-word" class="comic-hit-word" hidden></div>
@@ -795,7 +809,7 @@ function paintHUD() {
     "match-type",
     match.training
       ? "训练场"
-      : match.duel ? "好友单挑" : `第 ${match.round} / ${R.rounds} 轮${match.surge ? " · 爆发" : ""}`,
+      : match.duel ? "单挑 · 击出数" : `灌满敌方水箱 · 第 ${match.round} / ${R.rounds} 轮${match.surge ? " · 爆发" : ""}`,
   );
   get("clock").classList.toggle("urgent", match.surge);
   document.body.classList.toggle("surge", match.surge);
@@ -1191,12 +1205,17 @@ function onEvent(e: Event) {
       ? undefined
       : (match.actors[e.owner]?.crew ?? undefined),
   );
+  if (e.kind === "goal" && e.team !== undefined && settings.dynamic) {
+    const score = document.getElementById("score" + e.team);
+    if (score && !score.getAnimations().length)
+      score.animate([{ color: "#fff498", transform: "scale(1.16)" }, { transform: "scale(1)" }], {duration: 240});
+  }
   if (e.owner === match.player.id && e.kind === "goal") {
     streak = performance.now() < streakUntil ? streak + 1 : 1;
     streakUntil = performance.now() + 1700;
     announce(
       streak > 1
-        ? "连续注水 ×" + streak
+        ? "注水 +" + scoreText(e.value || 0) + " · 连续 " + streak + " 次"
         : "目标注水 +" + scoreText(e.value || 0),
       1.15,
     );
@@ -1331,7 +1350,10 @@ overlay.addEventListener("click", (e) => {
       duelLink?.send({ type: "kick", id: b.dataset.id });
       break;
     case "duel-rematch":
-      if (duelLink?.lobby?.phase === "lobby") returnToRoom();
+      if (duelLink?.lobby?.phase === "lobby") {
+        returnToRoom();
+        duelLink.send({type: "ready", ready: true});
+      }
       else {
         returningToRoom = true;
         duelLink?.send({ type: "rematch" });

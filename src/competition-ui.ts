@@ -190,7 +190,7 @@ export function resultScene(match: Match) {
     </div>
     <div class="final-summary">
       <header class="result-scoreboard">
-        <h2>比赛结果</h2>
+        <h2>水箱注水比分</h2>
         <div class="splash-score">${match.scores.map((score, i) => `<span data-team="${i}"><small>${TEAMS[i].name}</small><b>${points(score)}</b></span>`).join("<i>:</i>")}</div>
       </header>
       <section class="result-profile" aria-label="个人战绩">
@@ -213,7 +213,7 @@ export function resultScene(match: Match) {
         `<strong data-level="${weaponLevel(a, id)}">${WEAPONS[id].name} LV.${weaponLevel(a, id)}</strong>`).join(" ")}
         ${a.crew ? `<span class="result-gear" data-level="${skillLevel(a, a.crew, "active")}">主动 LV.${skillLevel(a, a.crew, "active")}</span>
           <span class="result-gear" data-level="${skillLevel(a, a.crew, "passive")}">被动 LV.${skillLevel(a, a.crew, "passive")}</span>` : ""} ${GEAR_IDS.filter(id => gearLevel(a, id)).map(id => `<span class="result-gear" data-level="${gearLevel(a, id)}">${GEAR[id].name} LV.${gearLevel(a, id)}</span>`).join(" ")}</p>
-      <footer>${button("团队数据", "team-board")}${match.online ? button("返回房间", "duel-rematch") : button("再来一局", "start")}${button("返回主页", "menu")}</footer>
+      <footer>${button("再来一局", match.online ? "duel-rematch" : "start")}${button("团队数据", "team-board")}${button("返回主页", "menu")}</footer>
     </div>
   </section>`;
 }

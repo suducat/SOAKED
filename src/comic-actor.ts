@@ -898,8 +898,9 @@ export function createComic(id: CrewId, root: T.Group, gear: Gear) {
         root.position,
         camera,
         clock.speed,
-        !a.out && ((moving && (burst || reviveReady || passive > 0.46)) || (timeMovement && clock.speed > 4)),
+        !a.out && ((a.slide > 0 && moving) || (moving && (burst || reviveReady || passive > 0.46)) || (timeMovement && clock.speed > 4)),
         reduced,
+        a.slide > 0,
       );
       if (ribbons) {
         ribbons.mesh.visible = moving && burst && !a.out;

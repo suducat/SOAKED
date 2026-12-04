@@ -110,6 +110,7 @@ export class ComicWake {
     speed: number,
     active: boolean,
     reduced: boolean,
+    sliding: boolean,
   ) {
     if (dt <= 0) return;
     if (this.previous.distanceToSquared(point) > 6 || reduced) {
@@ -160,9 +161,10 @@ export class ComicWake {
       const t = i / (count - 1);
       const older = this.at(i);
       this.direction.subVectors(older, i < 2 ? point : this.at(i - 2));
-      this.width.crossVectors(this.view, this.direction).normalize();
+      if (sliding) this.width.set(-this.direction.z, 0, this.direction.x).normalize();
+      else this.width.crossVectors(this.view, this.direction).normalize();
       this.center.copy(p).sub(point);
-      this.center.y += 0.17 + (1 - t) * 0.34;
+      this.center.y += sliding ? .11 : .17 + (1 - t) * .34;
       this.center.addScaledVector(
         this.width,
         Math.sin(t * 16 - this.clock * 14) * t * 0.17,

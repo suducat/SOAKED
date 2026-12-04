@@ -142,3 +142,8 @@
 #hud .supply-meter .vitals-meter i { background: #ffd54b; }
 #supply-boost { margin-inline-start: 5px; color: #91f5ff; }
 .comic-hit-word[data-tone="supply"] { color: #ffe168; }
+
+#hud[data-duel="true"] .scoreboard .team .meter { display: none; }
+#hud[data-duel="true"] .scoreboard .team b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 9em; }
+#reticle i { box-shadow: 0 0 0 1px #07314b, 0 1px 3px #061d33; }
+.final-summary footer [data-action="duel-rematch"], .final-summary footer [data-action="start"] { background: #acfae8; color: #063a4a; font-weight: 800; }

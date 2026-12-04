@@ -2027,6 +2027,7 @@ export class Match {
         this.damageSupply(a, wet * strength);
       }
       this.emit("splash", contact, a.id);
+      this.events[this.events.length - 1].angle = Math.atan2(-s.vz, -s.vx);
     }
     return true;
   }

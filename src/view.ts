@@ -777,6 +777,7 @@ export class View {
       }
     }
     const actor = e.owner === undefined ? undefined : match.actors[e.owner];
+    const ally = actor && actor !== match.player && actor.team === match.player.team;
     if (e.kind !== "bucket") this.feedback.event(e, actor);
     const animated =
       e.kind === "steam-heal" && e.target !== undefined
@@ -819,7 +820,7 @@ export class View {
         break;
       case "shot":
         if (!a?.comic || e.weapon === "hose")
-          this.splash(e.x, e.z, 1.13, 3, 0x9bf4ff, 2.9);
+          this.splash(e.x, e.z, 1.13, ally ? 1 : 3, 0x9bf4ff, 2.9);
         if (e.owner === match.player.id && e.weapon === "charge")
           this.shake = Math.max(this.shake, 0.11);
         break;
@@ -835,7 +836,7 @@ export class View {
           e.x,
           e.z,
           1,
-          e.weapon ? 4 : 12,
+          ally ? 2 : e.weapon === "charge" ? 12 : e.weapon ? 5 : 12,
           e.team ? 0xffce9e : 0xb1eedf,
           4.4,
           actor ? Math.atan2(e.z - actor.z, e.x - actor.x) : undefined,
@@ -864,7 +865,7 @@ export class View {
         }
         break;
       case "splash":
-        this.splash(e.x, e.z, 0.6, 5, 0x98f2ff, 2.6);
+        this.splash(e.x, e.z, .28, ally ? 2 : 5, 0x98f2ff, 1.8, e.angle);
         break;
       case "burst":
         this.splash(e.x, e.z, 0.45, 52, 0x8af5ff, 9.5);

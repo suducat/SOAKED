@@ -3,6 +3,7 @@ import type { Event } from "./game.ts";
 import { RULES, type Point } from "./config.ts";
 
 // Render short water textures once and reuse their buffers across voices.
+const melody = [392, 0, 494, 587, 0, 494, 440, 0, 370, 440, 0, 554, 494, 0, 440, 0];
 type Texture = "mist" | "wash" | "bubbles";
 function waterSample(ctx: AudioContext, texture: Texture) {
   const rate = ctx.sampleRate;
@@ -49,6 +50,33 @@ export class Sound {
     gain: GainNode;
     filter: BiquadFilterNode;
   };
+  musicVolume = .28;
+  private musicStep = 0;
+  private nextNote = 0;
+  private musicScene = "";
+  music(scene: "lobby" | "final" | "") {
+    const ctx = this.ctx;
+    if (scene !== this.musicScene) {
+      this.musicScene = scene;
+      this.musicStep = 0;
+      this.nextNote = 0;
+    }
+    if (!scene || !ctx || ctx.state !== "running" || !this.musicVolume || !this.level) return;
+    const now = ctx.currentTime;
+    if (this.nextNote > now + .12) return;
+    const beat = scene === "final" ? .22 : .32;
+    const at = Math.max(now, this.nextNote);
+    const i = this.musicStep++ % 16;
+
+    const volume = this.musicVolume * (now - Math.max(this.lastHit, this.lastScore) < .4 ? .4 : 1);
+    if (melody[i]) this.drop(melody[i], melody[i], beat * .86, volume * .16, at - now, true);
+    if (i % 4 === 0) {
+      const bass = i < 8 ? 196 : 185;
+      this.drop(bass, bass, beat * 1.5, volume * .21, at - now, true);
+    }
+    if (scene === "final" && i % 2 === 0) this.drop(105, 62, .07, volume * .14, at - now);
+    this.nextNote = at + beat;
+  }
   private level = 0.55;
   get volume() {
     return this.level;
@@ -119,13 +147,14 @@ export class Sound {
     duration: number,
     level: number,
     delay = 0,
+    tuned = false,
   ) {
     const ctx = this.ctx;
     if (!ctx || !this.bus || !this.level) return;
     const t = ctx.currentTime + delay,
       o = ctx.createOscillator(),
       g = ctx.createGain();
-    const variation = 0.965 + Math.random() * 0.07;
+    const variation = tuned ? 1 : 0.965 + Math.random() * 0.07;
     o.frequency.setValueAtTime(f * variation, t);
     o.frequency.exponentialRampToValueAtTime(end * variation, t + duration);
     g.gain.setValueAtTime(0, t);
@@ -315,11 +344,14 @@ export class Sound {
           this.spray("wash", 0.16, 0.78, 4400, 720);
         }
         break;
+      case "splash":
+        this.spray("mist", .09, .19, 3300, 740);
+        break;
       case "goal":
         if (now - this.lastScore < 0.15) break;
         this.lastScore = now;
         this.spray("bubbles", 0.22, 0.38, 3300, 1100);
-        this.drop(440, 590, 0.13, 0.16);
+        this.drop(174, 112, .18, .26);
         this.drop(745, 990, 0.16, 0.14, 0.075);
         break;
       case "flag":
